@@ -469,8 +469,8 @@ def mark_upload_result(
 
 def is_clip_uploaded(clip_path: str, db_path: Path | None = None) -> bool:
     init_db(db_path)
-    norm = str(Path(clip_path))
-    stem = Path(clip_path).name
+    norm = str(Path(clip_path).resolve())
+    raw_str = str(Path(clip_path))
     with get_connection(db_path) as conn:
         row = conn.execute(
             """
@@ -478,10 +478,10 @@ def is_clip_uploaded(clip_path: str, db_path: Path | None = None) -> bool:
             FROM uploads u
             JOIN clips c ON c.id = u.clip_id
             WHERE u.status = 'uploaded' AND u.youtube_id IS NOT NULL
-              AND (c.path = ? OR c.path LIKE ?)
+              AND (c.path = ? OR c.path = ?)
             LIMIT 1
             """,
-            (norm, f"%{stem}"),
+            (norm, raw_str),
         ).fetchone()
         return row is not None
 
@@ -544,8 +544,9 @@ def migrate_legacy_flat_files(
     db_path: Path | None = None,
 ) -> dict[str, int]:
     """One-time migration from legacy flat files into SQLite & data/settings.json."""
+    from core.paths import get_data_dir
+
     init_db(db_path)
-    src_dir = legacy_dir or BASE_DIR
     counts = {
         "processed_streams": 0,
         "uploaded_videos": 0,
@@ -553,6 +554,9 @@ def migrate_legacy_flat_files(
         "video_counter": 0,
         "settings_override": 0,
     }
+    if legacy_dir is None and get_data_dir().resolve() != (BASE_DIR / "data").resolve():
+        return counts
+    src_dir = legacy_dir or BASE_DIR
 
     if get_db_setting("_legacy_migrated", db_path=db_path) == "1":
         return counts

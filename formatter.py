@@ -434,7 +434,16 @@ def format_as_short(
     shorts_dir = get_shorts_dir()
     shorts_dir.mkdir(parents=True, exist_ok=True)
 
-    base = sanitize_filename(Path(clip_path).stem, max_len=50)
+    src_p = Path(clip_path)
+    parent_name = src_p.parent.name
+    stem_part = sanitize_filename(src_p.stem, max_len=40)
+    if parent_name.endswith("_clips"):
+        prefix = sanitize_filename(parent_name[:-6], max_len=30)
+        base = f"{prefix}_{stem_part}"
+    elif job_id is not None:
+        base = f"job{job_id}_{stem_part}"
+    else:
+        base = stem_part
     short_path = shorts_dir / f"{base}_SHORT.mp4"
     ass_path = shorts_dir / f"{base}.ass"
     hook_png = shorts_dir / f"{base}_hook.png"
