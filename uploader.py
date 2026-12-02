@@ -1,349 +1,252 @@
 """
-Phase 4: YouTube Uploader
-Automatically uploads formatted Shorts to your YouTube channel.
-Supports instant mode (uploads immediately upon clip creation) or scheduled NZ mode.
-Uses YouTube Data API v3 with OAuth2 authentication.
+Phase 4: YouTube Resumable Uploader
+Zero pickle usage (JSON credentials via google-auth), single SQLite quota ledger
+enforcing 1,600 units per videos.insert against daily_quota_units (midnight PT reset),
+and exponential backoff retry on HTTP 5xx transient failures.
 """
 
+from __future__ import annotations
+
+import contextlib
 import os
 import sys
-import json
 import time
-import logging
-import pickle
 from pathlib import Path
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from typing import Any
 
-from config import (
-    YOUTUBE_CLIENT_SECRETS, YOUTUBE_CREDENTIALS_CACHE,
-    TITLE_TEMPLATE, DESCRIPTION_TEMPLATE, TAGS,
-    CATEGORY_ID, PRIVACY_STATUS, SHORTS_DIR,
-    AFFILIATE_LINK, UPLOAD_HOUR_NZ, UPLOAD_TIMEZONE,
-    MAX_UPLOADS_PER_DAY, AUTO_UPLOAD_IMMEDIATELY, BASE_DIR
-)
+from core import config as core_config
+from core import db as core_db
+from core.logging_setup import setup_logging
+from core.paths import get_client_secrets_path, get_youtube_token_path
 
-if sys.platform == "win32":
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+log = setup_logging("uploader")
 
-log = logging.getLogger(__name__)
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [UPLOADER] %(message)s",
-    handlers=[
-        logging.FileHandler("clipbot.log", encoding="utf-8"),
-        logging.StreamHandler(sys.stdout)
-    ]
-)
-
-# In-memory upload queue (persisted to disk)
-_upload_queue: list[str] = []
-_upload_count_today = 0
-_today_date = datetime.now().date()
-_daily_limit_reached = False
-QUEUE_FILE = str(BASE_DIR / "upload_queue.json")
-_video_counter_file = str(BASE_DIR / "video_counter.txt")
-UPLOADED_LOG_FILE = str(BASE_DIR / "uploaded_videos.txt")
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
+RETRYABLE_HTTP_STATUSES = {500, 502, 503, 504}
 
 
-def _get_next_video_number() -> int:
-    """Get and increment the global clip number for video titles."""
-    if os.path.exists(_video_counter_file):
-        try:
-            with open(_video_counter_file) as f:
-                n = int(f.read().strip())
-        except Exception:
-            n = 0
-    else:
-        n = 0
-    with open(_video_counter_file, "w") as f:
-        f.write(str(n + 1))
-    return n + 1
+def _save_json_credentials(creds: Any, token_path: Path) -> None:
+    token_path.parent.mkdir(parents=True, exist_ok=True)
+    token_path.write_text(creds.to_json(), encoding="utf-8")
+    with contextlib.suppress(OSError):
+        os.chmod(token_path, 0o600)
 
 
-def _load_queue():
-    """Load persisted upload queue from disk."""
-    global _upload_queue
-    if os.path.exists(QUEUE_FILE):
-        try:
-            with open(QUEUE_FILE, encoding="utf-8") as f:
-                _upload_queue = json.load(f)
-        except Exception:
-            _upload_queue = []
+def load_oauth_credentials(token_path: Path | None = None):
+    """Load OAuth credentials safely from JSON (never pickle), refreshing if expired."""
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
 
+    path = token_path or get_youtube_token_path()
+    if not path.exists():
+        return None
 
-def _save_queue():
-    """Persist the upload queue to disk."""
-    try:
-        with open(QUEUE_FILE, "w", encoding="utf-8") as f:
-            json.dump(_upload_queue, f, indent=2)
-    except Exception as e:
-        log.warning(f"Could not save upload queue: {e}")
+    raw = path.read_bytes()
+    # Detect legacy pickle header (0x80) or invalid JSON
+    if raw[:1] == b"\x80" or not raw.lstrip().startswith(b"{"):
+        raise ValueError(
+            f"Legacy binary/pickle token detected at {path}. "
+            "For security, pickle tokens are disabled. Run `python auth_youtube.py` to generate a JSON token."
+        )
 
-
-def is_already_uploaded(video_path: str) -> bool:
-    """Check if this video was already logged in uploaded_videos.txt."""
-    if os.path.exists(UPLOADED_LOG_FILE):
-        try:
-            norm_target = os.path.normpath(video_path).lower()
-            with open(UPLOADED_LOG_FILE, "r", encoding="utf-8") as f:
-                for line in f:
-                    if norm_target in os.path.normpath(line).lower():
-                        return True
-        except Exception:
-            pass
-    return False
-
-
-def queue_for_upload(short_path: str):
-    """Add a formatted Short to the upload queue."""
-    if not os.path.exists(short_path) or os.path.getsize(short_path) < 1000:
-        log.warning(f"Skipping queue: invalid or empty file {short_path}")
-        return
-
-    _load_queue()
-    if short_path not in _upload_queue:
-        _upload_queue.append(short_path)
-        _save_queue()
-        log.info(f"📥 Queued for instant upload: {short_path} (queue size: {len(_upload_queue)})")
+    creds = Credentials.from_authorized_user_file(str(path), SCOPES)
+    if creds and creds.expired and creds.refresh_token:
+        creds.refresh(Request())
+        _save_json_credentials(creds, path)
+    return creds
 
 
 def _get_youtube_service():
-    """
-    Authenticate with YouTube Data API v3 using OAuth2.
-    Credentials are cached in youtube_token.json.
-    """
-    try:
-        from google_auth_oauthlib.flow import InstalledAppFlow
-        from google.auth.transport.requests import Request
-        from googleapiclient.discovery import build
-        import google.oauth2.credentials
-    except ImportError:
-        raise ImportError(
-            "Missing YouTube API libraries. Run:\n"
-            "pip install google-api-python-client google-auth-httplib2 google-auth-oauthlib"
-        )
+    """Authenticate and build YouTube Data API v3 client using JSON OAuth2 credentials."""
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    from googleapiclient.discovery import build
 
-    SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
-    creds = None
+    token_path = get_youtube_token_path()
+    secrets_path = get_client_secrets_path()
 
-    if os.path.exists(YOUTUBE_CREDENTIALS_CACHE):
-        with open(YOUTUBE_CREDENTIALS_CACHE, "rb") as f:
-            creds = pickle.load(f)
-
+    creds = load_oauth_credentials(token_path)
     if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
-            if not os.path.exists(YOUTUBE_CLIENT_SECRETS):
-                raise FileNotFoundError(
-                    f"Missing {YOUTUBE_CLIENT_SECRETS}!\n"
-                    "Download it from Google Cloud Console → APIs → Credentials → OAuth 2.0"
-                )
-            flow = InstalledAppFlow.from_client_secrets_file(YOUTUBE_CLIENT_SECRETS, SCOPES)
-            creds = flow.run_local_server(port=0)
-
-        with open(YOUTUBE_CREDENTIALS_CACHE, "wb") as f:
-            pickle.dump(creds, f)
-        log.info("✅ YouTube credentials saved")
+        if not secrets_path.exists():
+            raise FileNotFoundError(
+                f"Missing {secrets_path}. Download OAuth 2.0 Desktop credentials from Google Cloud Console."
+            )
+        flow = InstalledAppFlow.from_client_secrets_file(str(secrets_path), SCOPES)
+        creds = flow.run_local_server(port=0)
+        _save_json_credentials(creds, token_path)
+        log.info("Saved OAuth2 JSON credentials to %s", token_path)
 
     return build("youtube", "v3", credentials=creds, static_discovery=False)
 
 
+def queue_for_upload(short_path: str, title: str | None = None, privacy: str | None = None) -> int | None:
+    """Register clip and queue upload in SQLite."""
+    p = Path(short_path)
+    if not p.exists() or p.stat().st_size < 1000:
+        log.warning("Skipping queue: invalid or empty file %s", short_path)
+        return None
+    s = core_config.get_settings()
+    clip_id = core_db.record_clip(str(p))
+    return core_db.queue_upload(clip_id, title=title, privacy=privacy or s.privacy_status)
+
+
+def _ensure_shorts_tag(text: str, max_len: int) -> str:
+    if "#shorts" not in text.lower():
+        suffix = " #Shorts"
+        if len(text) + len(suffix) <= max_len:
+            return text + suffix
+        return text[: max_len - len(suffix)] + suffix
+    return text[:max_len]
+
+
+def _execute_resumable_upload(request: Any, max_retries: int = 4) -> dict[str, Any]:
+    """Execute MediaFileUpload chunks with exponential backoff on HTTP 5xx errors."""
+    from googleapiclient.errors import HttpError
+
+    response = None
+    attempt = 0
+    while response is None:
+        try:
+            status, response = request.next_chunk()
+            if status:
+                log.info("Upload progress: %d%%", int(status.progress() * 100))
+            attempt = 0
+        except HttpError as exc:
+            status_code = getattr(exc.resp, "status", None)
+            if status_code in RETRYABLE_HTTP_STATUSES and attempt < max_retries:
+                attempt += 1
+                wait_s = 2 ** attempt
+                log.warning("Transient YouTube API %s; retrying in %ds (attempt %d/%d)...", status_code, wait_s, attempt, max_retries)
+                time.sleep(wait_s)
+                continue
+            raise
+    return response
+
+
 def upload_short(
     video_path: str,
-    title_override: str = None,
-    desc_override: str = None,
-    tags_override: list[str] = None,
-    force_reupload: bool = False
+    title_override: str | None = None,
+    desc_override: str | None = None,
+    tags_override: list[str] | None = None,
+    privacy_override: str | None = None,
+    confirm_reupload: bool = False,
+    upload_id: int | None = None,
+    youtube_service: Any = None,
 ) -> str | None:
-    """
-    Upload a video as a YouTube Short immediately.
-    Returns the YouTube video ID on success, None on failure.
-    """
+    """Upload a formatted Short to YouTube enforcing the SQLite quota ledger."""
     from googleapiclient.http import MediaFileUpload
 
-    if not os.path.exists(video_path) or os.path.getsize(video_path) < 1000:
-        log.error(f"Cannot upload missing or empty file: {video_path}")
-        if video_path in _upload_queue:
-            _upload_queue.remove(video_path)
-            _save_queue()
+    s = core_config.get_settings()
+    core_db.init_db()
+
+    p = Path(video_path)
+    if not p.exists() or p.stat().st_size < 1000:
+        log.error("Cannot upload missing or empty file: %s", video_path)
+        if upload_id is not None:
+            core_db.mark_upload_result(upload_id, "failed", error="Missing or empty file")
         return None
 
-    if not force_reupload and is_already_uploaded(video_path):
-        log.info(f"Video {video_path} is already uploaded. Skipping.")
-        if video_path in _upload_queue:
-            _upload_queue.remove(video_path)
-            _save_queue()
+    if not confirm_reupload and core_db.is_clip_uploaded(str(p)):
+        log.info("Clip %s already uploaded; pass confirm_reupload=True to re-upload.", video_path)
+        if upload_id is not None:
+            core_db.mark_upload_result(upload_id, "skipped", error="Already uploaded")
         return None
 
-    video_number = _get_next_video_number()
-    title = title_override if title_override else TITLE_TEMPLATE.format(number=video_number)
-    description = desc_override if desc_override else DESCRIPTION_TEMPLATE.format(
-        number=video_number,
-        link=AFFILIATE_LINK
+    if not core_db.can_consume_quota(cost=s.upload_quota_cost, daily_quota_units=s.daily_quota_units):
+        log.warning(
+            "YouTube daily quota exhausted (%d units/day, %d units/upload). Deferring upload until PT reset.",
+            s.daily_quota_units,
+            s.upload_quota_cost,
+        )
+        return None
+
+    clip_id = core_db.record_clip(str(p))
+    if upload_id is None:
+        upload_id = core_db.queue_upload(clip_id, title=title_override, privacy=privacy_override or s.privacy_status)
+
+    num = core_db.next_video_number()
+    raw_title = title_override or s.title_template.format(number=num)
+    title = _ensure_shorts_tag(raw_title, 100)
+
+    attribution_line = (
+        f"Attribution: {s.license_attribution}"
+        if s.source_policy == "licensed" and s.license_attribution.strip()
+        else ""
     )
-    tags = tags_override if tags_override else TAGS
+    if desc_override is not None:
+        raw_desc = desc_override
+    else:
+        try:
+            raw_desc = s.description_template.format(
+                number=num,
+                link=s.affiliate_link,
+                attribution=attribution_line,
+            )
+        except KeyError:
+            raw_desc = s.description_template.replace("{number}", str(num)).replace("{link}", s.affiliate_link)
+            if attribution_line:
+                raw_desc = f"{raw_desc}\n{attribution_line}"
+    description = _ensure_shorts_tag(raw_desc.strip(), 5000)
 
-    if "#Shorts" not in title and "#shorts" not in title:
-        title = title + " #Shorts"
+    privacy = (privacy_override or s.privacy_status).lower()
+    if privacy not in {"private", "unlisted", "public"}:
+        privacy = "private"
 
     body = {
         "snippet": {
-            "title": title[:100],
-            "description": description[:5000],
-            "tags": tags,
-            "categoryId": CATEGORY_ID,
+            "title": title,
+            "description": description,
+            "tags": tags_override or s.default_tags,
+            "categoryId": s.category_id,
             "defaultLanguage": "en",
         },
         "status": {
-            "privacyStatus": PRIVACY_STATUS,
+            "privacyStatus": privacy,
             "selfDeclaredMadeForKids": False,
-        }
+        },
     }
 
-    log.info(f"⬆️ Uploading to YouTube: {video_path}")
-    log.info(f"   Title: {title}")
-
+    log.info("Uploading %s (privacy=%s, title=%s)", video_path, privacy, title)
     try:
-        youtube = _get_youtube_service()
-        media = MediaFileUpload(
-            video_path,
-            mimetype="video/mp4",
-            resumable=True,
-            chunksize=5 * 1024 * 1024
-        )
+        service = youtube_service or _get_youtube_service()
+        media = MediaFileUpload(str(p), mimetype="video/mp4", resumable=True, chunksize=5 * 1024 * 1024)
+        request = service.videos().insert(part=",".join(body.keys()), body=body, media_body=media)
+        response = _execute_resumable_upload(request)
+        video_id = str(response["id"])
 
-        request = youtube.videos().insert(
-            part=",".join(body.keys()),
-            body=body,
-            media_body=media
-        )
-
-        response = None
-        while response is None:
-            status, response = request.next_chunk()
-            if status:
-                pct = int(status.progress() * 100)
-                log.info(f"   Upload progress: {pct}%")
-
-        video_id = response["id"]
-        video_url = f"https://youtube.com/shorts/{video_id}"
-        log.info(f"✅ Successfully Published! {video_url}")
-
-        # Log success to file
-        try:
-            with open(UPLOADED_LOG_FILE, "a", encoding="utf-8") as f:
-                f.write(f"{datetime.now().isoformat()} | {video_id} | {title} | {video_path}\n")
-        except Exception:
-            pass
-
-        # Remove from queue
-        _load_queue()
-        if video_path in _upload_queue:
-            _upload_queue.remove(video_path)
-            _save_queue()
-
+        core_db.record_quota_usage(units=s.upload_quota_cost, mark_limit_reached=False)
+        core_db.mark_upload_result(upload_id, "uploaded", youtube_id=video_id, title=title, privacy=privacy)
+        log.info("Upload succeeded: https://youtube.com/shorts/%s (%s)", video_id, privacy)
         return video_id
-
-    except Exception as e:
-        global _daily_limit_reached
-        err_str = str(e)
+    except Exception as exc:
+        err_str = str(exc)
         if "uploadLimitExceeded" in err_str:
-            _daily_limit_reached = True
-            log.warning("\n" + "="*65)
-            log.warning("⚠️  YOUTUBE CHANNEL DAILY UPLOAD LIMIT REACHED (uploadLimitExceeded)")
-            log.warning("   YouTube enforces a daily cap on how many videos a channel")
-            log.warning("   can upload within a rolling 24-hour window.")
-            log.warning("   💡 To increase your daily limit:")
-            log.warning("      Go to YouTube Studio (studio.youtube.com) → Settings")
-            log.warning("      → Channel → Feature eligibility → Enable Advanced features.")
-            log.warning("   Clips remain safely queued and ready for the next 24-hour cycle.")
-            log.warning("="*65 + "\n")
+            core_db.record_quota_usage(units=0, mark_limit_reached=True)
+            core_db.mark_upload_result(upload_id, "queued", error="uploadLimitExceeded (waiting PT reset)")
+            log.warning("YouTube uploadLimitExceeded reached; keeping upload queued in SQLite.")
         else:
-            log.error(f"❌ Upload failed: {e}")
+            core_db.mark_upload_result(upload_id, "failed", error=err_str)
+            log.error("Upload failed: %s", err_str)
         return None
 
 
-def run_upload_scheduler():
-    """
-    Main upload worker loop.
-    When AUTO_UPLOAD_IMMEDIATELY is True, processes and uploads queued Shorts
-    immediately with zero delay. No NZ time barrier or 500-minute sleep!
-    """
-    global _upload_count_today, _today_date
-    _load_queue()
-
-    if AUTO_UPLOAD_IMMEDIATELY:
-        log.info("🚀 Instant Upload Worker active: posting clips immediately upon creation (NZ schedule bypassed)")
-        while True:
-            _load_queue()
-            # Clean out any missing or empty files
-            valid_queue = [p for p in _upload_queue if os.path.exists(p) and os.path.getsize(p) > 1000]
-            if len(valid_queue) != len(_upload_queue):
-                _upload_queue = valid_queue
-                _save_queue()
-
-            if _upload_queue:
-                if _daily_limit_reached:
-                    log.info("⏸️ Upload paused due to YouTube channel 24-hr daily limit. Retrying in 30 minutes...")
-                    time.sleep(1800)
-                    _daily_limit_reached = False
-                    continue
-
-                video_path = _upload_queue[0]
-                log.info(f"⚡ Instant upload starting: {video_path}")
-                video_id = upload_short(video_path)
-                if video_id:
-                    _upload_count_today += 1
-                    log.info(f"🎉 Posted to YouTube: https://youtube.com/shorts/{video_id}")
-                else:
-                    log.error(f"❌ Upload failed for {video_path}, will retry in 20s")
-                    time.sleep(20)
-            time.sleep(3)
-        return
-
-    # Fallback to NZ schedule only if AUTO_UPLOAD_IMMEDIATELY is explicitly False
-    log.info(f"📅 Scheduled Uploader active (posting at {UPLOAD_HOUR_NZ}:00 AM NZ time)")
-    nz_tz = ZoneInfo(UPLOAD_TIMEZONE)
-    while True:
-        now_nz = datetime.now(nz_tz)
-        target_nz = now_nz.replace(hour=UPLOAD_HOUR_NZ, minute=0, second=0, microsecond=0)
-        if now_nz >= target_nz:
-            target_nz += timedelta(days=1)
-        wait_seconds = (target_nz - now_nz).total_seconds()
-
-        if wait_seconds <= 1800 and _upload_queue and _upload_count_today < MAX_UPLOADS_PER_DAY:
-            video_path = _upload_queue.pop(0)
-            _save_queue()
-            upload_short(video_path)
-            _upload_count_today += 1
-            time.sleep(600)
-        else:
-            log.info(f"⏰ Next NZ upload in ~{int(wait_seconds // 60)} min | Queue: {len(_upload_queue)}")
-            time.sleep(300)
-
-
-def upload_now(video_path: str = None):
-    """Upload immediately without waiting."""
-    _load_queue()
+def upload_now(video_path: str | None = None, confirm_reupload: bool = False) -> str | None:
+    """Upload specified Short or next queued item synchronously."""
     if video_path:
-        return upload_short(video_path)
-    elif _upload_queue:
-        path = _upload_queue[0]
-        return upload_short(path)
-    else:
-        log.info("Upload queue is empty")
+        return upload_short(video_path, confirm_reupload=confirm_reupload)
+    queued = core_db.get_next_queued_upload()
+    if not queued:
+        log.info("Upload queue is empty.")
         return None
+    return upload_short(
+        queued["clip_path"],
+        title_override=queued.get("title"),
+        privacy_override=queued.get("privacy"),
+        upload_id=int(queued["id"]),
+        confirm_reupload=confirm_reupload,
+    )
 
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "--now":
-        file = sys.argv[2] if len(sys.argv) > 2 else None
-        upload_now(file)
-    else:
-        run_upload_scheduler()
+        target = sys.argv[2] if len(sys.argv) > 2 else None
+        upload_now(target)

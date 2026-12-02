@@ -1,47 +1,63 @@
 """
-One-time YouTube authentication script.
-Run this once to link your channel and generate youtube_token.json.
+One-time YouTube OAuth2 setup script (JSON credentials only, zero pickle).
+Run locally on host: `python auth_youtube.py`
+Or inside Docker / headless SSH: `python auth_youtube.py --console`
 """
 
-import os
-import pickle
-from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
-from config import YOUTUBE_CLIENT_SECRETS, YOUTUBE_CREDENTIALS_CACHE
+from __future__ import annotations
 
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
+import argparse
 
-def authenticate():
-    print("🔐 Starting YouTube Authentication...")
-    
-    if not os.path.exists(YOUTUBE_CLIENT_SECRETS):
-        print(f"❌ Error: {YOUTUBE_CLIENT_SECRETS} not found in this directory!")
-        return
+from core.paths import get_client_secrets_path, get_youtube_token_path
+from uploader import SCOPES, _save_json_credentials
 
-    flow = InstalledAppFlow.from_client_secrets_file(YOUTUBE_CLIENT_SECRETS, SCOPES)
-    print("\n👉 A browser window should open. Log into the Google/YouTube account you want to post to.")
-    creds = flow.run_local_server(port=0)
 
-    with open(YOUTUBE_CREDENTIALS_CACHE, "wb") as f:
-        pickle.dump(creds, f)
+def authenticate(console_flow: bool = False) -> bool:
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    from googleapiclient.discovery import build
 
-    print("\n✅ Authentication successful!")
-    print(f"Token saved to: {YOUTUBE_CREDENTIALS_CACHE}")
+    secrets_path = get_client_secrets_path()
+    token_path = get_youtube_token_path()
 
-    # Verify channel details
+    print("Starting YouTube OAuth2 authentication (JSON token storage)...")
+    if not secrets_path.exists():
+        print(f"ERROR: Missing client secrets file at: {secrets_path}")
+        return False
+
+    flow = InstalledAppFlow.from_client_secrets_file(str(secrets_path), SCOPES)
+    if console_flow:
+        flow.redirect_uri = "urn:ietf:wg:oauth:2.0:oob"
+        auth_url, _ = flow.authorization_url(prompt="consent", access_type="offline")
+        print("\nOpen this URL in a browser, authorize, and paste the code below:\n")
+        print(auth_url)
+        code = input("\nAuthorization code: ").strip()
+        flow.fetch_token(code=code)
+        creds = flow.credentials
+    else:
+        print("Opening browser for Google OAuth consent...")
+        creds = flow.run_local_server(port=0)
+
+    _save_json_credentials(creds, token_path)
+    print(f"Saved JSON token to: {token_path}")
+
     try:
-        youtube = build("youtube", "v3", credentials=creds)
-        request = youtube.channels().list(part="snippet,statistics", mine=True)
-        response = request.execute()
-        if "items" in response and len(response["items"]) > 0:
-            channel = response["items"][0]
-            title = channel["snippet"]["title"]
-            subs = channel["statistics"].get("subscriberCount", "Hidden")
-            print(f"Connected Channel: {title} (Subscribers: {subs})")
-        else:
-            print("Connected, but could not retrieve channel profile.")
-    except Exception as e:
-        print(f"Warning: Connected, but check failed: {e}")
+        yt = build("youtube", "v3", credentials=creds, static_discovery=False)
+        resp = yt.channels().list(part="snippet,statistics", mine=True).execute()
+        items = resp.get("items") or []
+        if items:
+            ch = items[0]
+            print(f"Connected Channel: {ch['snippet']['title']} (Subscribers: {ch['statistics'].get('subscriberCount', 'Hidden')})")
+    except Exception as exc:
+        print(f"Token saved, channel verification skipped: {exc}")
+    return True
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Authenticate ClipBot with YouTube Data API v3")
+    parser.add_argument("--console", action="store_true", help="Use copy-paste authorization URL for headless/Docker environments")
+    args = parser.parse_args()
+    authenticate(console_flow=args.console)
+
 
 if __name__ == "__main__":
-    authenticate()
+    main()

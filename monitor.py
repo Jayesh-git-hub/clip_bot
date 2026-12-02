@@ -1,90 +1,68 @@
 """
-Phase 1: Stream & Video Monitor / Downloader
-Finds top-viewed English GTA 6 streams and gameplay videos by famous creators,
-sorts strictly by view count, and downloads high-quality segments for clipping.
+Phase 1: Policy-Guarded Stream Monitor & Unified Segment Downloader.
+Enforces source_policy ('own', 'licensed', 'local_upload'), supports flat-playlist
+channel scanning (/streams, /videos), and slices remote media with download_ranges.
 """
 
-import os
+from __future__ import annotations
+
 import subprocess
-import json
-import time
-import logging
 import sys
-from datetime import datetime
+import time
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
+
 import yt_dlp
 
-from config import (
-    SEARCH_KEYWORDS, STREAM_SOURCES, CLIPS_PER_STREAM,
-    OUTPUT_DIR, STREAM_CHECK_INTERVAL_MINUTES,
-    SOURCE_POLICY, LICENSE_PERMISSION_GRANTED, LICENSE_ATTRIBUTION, OWN_CHANNEL_URLS
+from core import config as core_config
+from core import db as core_db
+from core.logging_setup import setup_logging
+from core.paths import get_clips_dir, sanitize_filename
+
+log = setup_logging("monitor")
+
+NON_ENGLISH_CREATORS = (
+    "carryislive",
+    "carryminati",
+    "technogamerz",
+    "totalgaming",
+    "hindustangamer",
+    "mythpat",
 )
 
-if sys.platform == "win32":
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+
+class _QuietYtdlpLogger:
+    def debug(self, msg: str) -> None:
         pass
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [MONITOR] %(message)s",
-    handlers=[
-        logging.FileHandler("clipbot.log", encoding="utf-8"),
-        logging.StreamHandler(sys.stdout)
-    ]
-)
-log = logging.getLogger(__name__)
+    def warning(self, msg: str) -> None:
+        pass
 
-class QuietLogger:
-    def debug(self, msg): pass
-    def warning(self, msg): pass
-    def error(self, msg): pass
-
-Path(OUTPUT_DIR).mkdir(exist_ok=True)
-
-PROCESSED_FILE = "processed_streams.txt"
-NON_ENGLISH_CREATORS = ["carryislive", "carryminati", "technogamerz", "totalgaming", "hindustangamer", "mythpat"]
-
-
-def get_processed_streams() -> set[str]:
-    """Load previously processed video/stream IDs."""
-    if os.path.exists(PROCESSED_FILE):
-        try:
-            with open(PROCESSED_FILE, "r", encoding="utf-8") as f:
-                return set(line.strip() for line in f if line.strip())
-        except Exception:
-            pass
-    return set()
-
-
-def mark_stream_processed(vid_id: str):
-    """Mark a video/stream ID as processed so it won't be repeated."""
-    try:
-        with open(PROCESSED_FILE, "a", encoding="utf-8") as f:
-            f.write(f"{vid_id}\n")
-    except Exception as e:
-        log.warning(f"Could not save processed stream ID: {e}")
+    def error(self, msg: str) -> None:
+        pass
 
 
 def check_source_policy_allowed(
     source_policy: str | None = None,
     licensed_ok: bool | None = None,
     attribution: str | None = None,
+    own_channels: list[str] | None = None,
 ) -> tuple[bool, str]:
-    """Enforce Phase 0 compliance guard before any remote stream discovery."""
-    policy = (source_policy or SOURCE_POLICY).strip().lower()
-    ok = LICENSE_PERMISSION_GRANTED if licensed_ok is None else licensed_ok
-    attr = (LICENSE_ATTRIBUTION if attribution is None else attribution).strip()
+    """Enforce compliance guard before any remote stream discovery."""
+    s = core_config.get_settings()
+    policy = (source_policy if source_policy is not None else s.source_policy).strip().lower()
+    ok = s.license_permission_granted if licensed_ok is None else bool(licensed_ok)
+    attr = (s.license_attribution if attribution is None else attribution).strip()
+    channels = s.own_channel_urls if own_channels is None else own_channels
 
     if policy == "local_upload":
         return False, "Remote discovery is blocked under source_policy='local_upload'."
     if policy == "own":
-        if not OWN_CHANNEL_URLS:
+        if not channels:
             return False, (
                 "Auto-discovery of third-party creators is blocked under source_policy='own'. "
-                "Add your own channel URLs or switch to 'licensed' with explicit permission & attribution."
+                "Add your own channel URLs in settings or switch to 'licensed' with permission & attribution."
             )
         return True, "own"
     if policy == "licensed":
@@ -96,247 +74,286 @@ def check_source_policy_allowed(
     return False, f"Unknown source_policy: {policy}"
 
 
-def find_top_gta6_videos() -> list[dict]:
-    """
-    Search YouTube for candidate videos respecting source_policy.
-    Blocks arbitrary third-party keyword discovery unless explicitly licensed.
-    """
-    allowed, reason = check_source_policy_allowed()
-    if not allowed:
-        log.warning(f"Compliance guard blocked discovery: {reason}")
+def _normalize_channel_feeds(channel_url: str) -> list[str]:
+    base = channel_url.strip().rstrip("/")
+    if not base:
         return []
-    if SOURCE_POLICY == "own":
-        log.info("source_policy='own': third-party keyword search is disabled; configure own channel feeds.")
-        return []
-    processed = get_processed_streams()
-    candidates = []
+    if base.endswith(("/streams", "/videos")):
+        return [base]
+    return [f"{base}/streams", f"{base}/videos"]
 
-    ydl_opts = {
+
+def _collect_channel_entries(ydl: yt_dlp.YoutubeDL, channel_url: str, max_items: int = 5) -> list[dict[str, Any]]:
+    """Run yt-dlp flat-playlist scan across a channel's /streams and /videos tabs."""
+    collected: list[dict[str, Any]] = []
+    for feed_url in _normalize_channel_feeds(channel_url):
+        try:
+            res = ydl.extract_info(feed_url, download=False)
+            entries = (res or {}).get("entries") or []
+            for entry in entries[:max_items]:
+                if not entry:
+                    continue
+                vid_id = entry.get("id")
+                if not vid_id:
+                    continue
+                url = entry.get("url") or f"https://www.youtube.com/watch?v={vid_id}"
+                if not str(url).startswith("http"):
+                    url = f"https://www.youtube.com/watch?v={vid_id}"
+                collected.append(
+                    {
+                        "url": url,
+                        "title": entry.get("title") or vid_id,
+                        "channel": entry.get("uploader") or entry.get("channel") or channel_url,
+                        "id": vid_id,
+                        "is_live_now": bool(entry.get("is_live") or entry.get("live_status") == "is_live"),
+                        "view_count": int(entry.get("view_count") or 0),
+                        "duration": int(entry.get("duration") or 0),
+                    }
+                )
+        except Exception as exc:
+            log.warning("Channel playlist scan failed for %s: %s", feed_url, exc)
+    return collected
+
+
+def find_top_gta6_videos(
+    keywords_override: list[str] | None = None,
+    channels_override: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """
+    Discover candidate videos honoring active source_policy, UI channels, and UI keywords.
+    Returns unique unprocessed candidates sorted descending by view_count.
+    """
+    s = core_config.get_settings()
+    channels = channels_override if channels_override is not None else (
+        s.own_channel_urls if s.source_policy == "own" else s.stream_sources
+    )
+    keywords = keywords_override if keywords_override is not None else s.search_keywords
+
+    allowed, mode = check_source_policy_allowed(own_channels=channels if s.source_policy == "own" else None)
+    if not allowed:
+        log.warning("Compliance guard blocked discovery: %s", mode)
+        return []
+
+    core_db.init_db()
+    candidates: list[dict[str, Any]] = []
+
+    flat_opts = {
         "quiet": True,
         "no_warnings": True,
-        "extract_flat": False,
-        "playlistend": 4,
-        "logger": QuietLogger(),
+        "extract_flat": True,
+        "playlistend": 5,
+        "logger": _QuietYtdlpLogger(),
         "skip_download": True,
         "ignoreerrors": True,
-        "extractor_args": {"youtube": {"player_client": ["android", "web"]}}
     }
 
-    log.info("🔍 Rapidly searching famous creators for top-watched GTA 6 gameplay...")
+    with yt_dlp.YoutubeDL(flat_opts) as ydl:
+        for ch_url in channels:
+            candidates.extend(_collect_channel_entries(ydl, ch_url))
 
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        for keyword in SEARCH_KEYWORDS:
-            search_url = f"ytsearch4:{keyword}"
-            try:
-                result = ydl.extract_info(search_url, download=False)
-                if result and "entries" in result:
-                    for entry in result["entries"]:
+    # Keyword search is permitted ONLY under explicit 'licensed' policy
+    if mode == "licensed" and keywords:
+        search_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": False,
+            "playlistend": 4,
+            "logger": _QuietYtdlpLogger(),
+            "skip_download": True,
+            "ignoreerrors": True,
+            "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
+        }
+        with yt_dlp.YoutubeDL(search_opts) as ydl:
+            for kw in keywords:
+                if not kw.strip():
+                    continue
+                try:
+                    res = ydl.extract_info(f"ytsearch4:{kw.strip()}", download=False)
+                    for entry in (res or {}).get("entries") or []:
                         if not entry:
                             continue
                         vid_id = entry.get("id")
-                        if not vid_id or vid_id in processed:
+                        if not vid_id:
                             continue
-
-                        duration = entry.get("duration") or 0
-                        is_live = entry.get("is_live", False) or entry.get("live_status") == "is_live"
-
-                        # Filter: must be at least 5 minutes (or live)
-                        if not is_live and duration < 300:
-                            continue
-
                         title = entry.get("title", "")
-                        channel = entry.get("uploader") or entry.get("channel", "Unknown")
-
-                        # English creators preferred
-                        ch_low = channel.lower()
-                        title_low = title.lower()
-                        if any(non_en in ch_low or non_en in title_low for non_en in NON_ENGLISH_CREATORS):
+                        channel = entry.get("uploader") or entry.get("channel") or "Unknown"
+                        if any(tok in channel.lower() or tok in title.lower() for tok in NON_ENGLISH_CREATORS):
                             continue
+                        candidates.append(
+                            {
+                                "url": f"https://www.youtube.com/watch?v={vid_id}",
+                                "title": title,
+                                "channel": channel,
+                                "id": vid_id,
+                                "is_live_now": bool(entry.get("is_live") or entry.get("live_status") == "is_live"),
+                                "view_count": int(entry.get("view_count") or 0),
+                                "duration": int(entry.get("duration") or 0),
+                            }
+                        )
+                except Exception as exc:
+                    log.warning("Keyword search failed for '%s': %s", kw, exc)
 
-                        views = entry.get("view_count") or 0
+    seen: set[str] = set()
+    unique: list[dict[str, Any]] = []
+    min_src = int(s.min_source_seconds)
+    for item in candidates:
+        vid_id = item["id"]
+        if vid_id in seen or core_db.is_source_processed(vid_id):
+            continue
+        dur = int(item.get("duration") or 0)
+        is_live = bool(item.get("is_live_now"))
+        # Skip short clips only when duration is known and < min_source_seconds
+        if not is_live and 0 < dur < min_src:
+            continue
+        seen.add(vid_id)
+        unique.append(item)
 
-                        candidates.append({
-                            "url": f"https://youtube.com/watch?v={vid_id}",
-                            "title": title,
-                            "channel": channel,
-                            "id": vid_id,
-                            "is_live_now": is_live,
-                            "view_count": views,
-                            "duration": duration,
-                        })
-            except Exception as e:
-                log.warning(f"Search query failed for '{keyword}': {e}")
-
-    # Deduplicate by video ID
-    seen = set()
-    unique = []
-    for c in candidates:
-        if c["id"] not in seen:
-            seen.add(c["id"])
-            unique.append(c)
-
-    # Sort strictly by view count descending
     unique.sort(key=lambda x: x.get("view_count", 0), reverse=True)
-
-    if unique:
-        log.info(f"🏆 Found {len(unique)} candidate videos/streams. Top candidates:")
-        for idx, u in enumerate(unique[:5], 1):
-            views = u.get("view_count", 0)
-            dur_m = u.get("duration", 0) // 60
-            log.info(f"   #{idx}: {views:,} views | {dur_m}m | {u['channel']} | {u['title']}")
-    else:
-        log.info("No new candidate videos found.")
-
+    log.info("Discovery found %d eligible candidate(s) under policy '%s'.", len(unique), mode)
     return unique
 
 
-# Alias for backward compatibility
 find_live_gta6_streams = find_top_gta6_videos
+
+
+def build_download_command(
+    stream_url: str,
+    output_path: str,
+    duration_minutes: int = 10,
+    start_seconds: int = 0,
+    is_live: bool = False,
+    video_duration: int = 0,
+    max_filesize: str = "500M",
+    max_height: int = 1080,
+) -> list[str]:
+    """Build argument list for sliced yt-dlp downloads (never downloads full multi-hour VODs)."""
+    s = core_config.get_settings()
+    capped_minutes = max(1, min(int(duration_minutes), int(s.max_download_minutes)))
+    capped_seconds = capped_minutes * 60
+
+    cmd = [
+        "yt-dlp",
+        "--no-playlist",
+        "--extractor-args",
+        "youtube:player_client=android,web",
+        "--format",
+        f"bestvideo[height<={max_height}]+bestaudio/best[height<={max_height}]",
+        "--merge-output-format",
+        "mp4",
+        "--max-filesize",
+        max_filesize or s.max_download_filesize,
+        "--force-keyframes-at-cuts",
+        "--output",
+        output_path,
+    ]
+
+    if is_live:
+        cmd.extend(
+            [
+                "--downloader",
+                "ffmpeg",
+                "--downloader-args",
+                f"ffmpeg:-t {capped_seconds}",
+            ]
+        )
+    else:
+        effective_start = int(start_seconds)
+        if effective_start <= 0 and video_duration > 1800:
+            effective_start = 180
+        end_sec = effective_start + capped_seconds
+        cmd.extend(["--download-sections", f"*{effective_start}-{end_sec}"])
+
+    cmd.append(stream_url)
+    return cmd
 
 
 def download_stream_segment(
     stream_url: str,
     output_path: str,
     duration_minutes: int = 10,
+    start_seconds: int = 0,
     is_live: bool = False,
-    video_duration: int = 0
+    video_duration: int = 0,
+    max_filesize: str | None = None,
 ) -> bool:
-    """
-    Download a segment of a live stream or video using yt-dlp.
-    For recorded streams / long videos, skips initial countdowns by starting 3 minutes in.
-    Uses Android/Web player client args to guarantee fast unthrottled downloads.
-    """
-    log.info(f"📥 Downloading {duration_minutes} min from: {stream_url} (is_live={is_live})")
+    """Unified sliced downloader used across Studio, Monitor, Worker, and CLI."""
+    s = core_config.get_settings()
+    limit_size = max_filesize or s.max_download_filesize
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
 
-    cmd = [
-        "yt-dlp",
-        "--no-playlist",
-        "--extractor-args", "youtube:player_client=android,web",
-        "--format", "bestvideo[height<=1080]+bestaudio/best[height<=1080]",
-        "--merge-output-format", "mp4",
-        "--output", output_path,
-    ]
-
-    if is_live:
-        cmd.extend([
-            "--downloader", "ffmpeg",
-            "--downloader-args", f"ffmpeg:-t {duration_minutes * 60}",
-        ])
-    else:
-        # If video is > 30 mins, start 3 mins in to bypass "Stream Starting Soon" screens
-        start_sec = 180 if video_duration > 1800 else 60
-        end_sec = start_sec + (duration_minutes * 60)
-        cmd.extend([
-            "--download-sections", f"*{start_sec}-{end_sec}",
-        ])
-
-    cmd.append(stream_url)
-
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=duration_minutes * 90)
-        if result.returncode == 0 and os.path.exists(output_path):
-            size_mb = os.path.getsize(output_path) / (1024 * 1024)
-            log.info(f"✅ Downloaded {size_mb:.1f} MB → {output_path}")
-            return True
-        else:
-            log.warning("Primary download failed. Attempting 720p fallback...")
-            cmd_fallback = [
-                "yt-dlp",
-                "--no-playlist",
-                "--extractor-args", "youtube:player_client=android,web",
-                "--format", "bestvideo[height<=720]+bestaudio/best[height<=720]",
-                "--merge-output-format", "mp4",
-                "--output", output_path,
-            ]
-            if is_live:
-                cmd_fallback.extend([
-                    "--downloader", "ffmpeg",
-                    "--downloader-args", f"ffmpeg:-t {duration_minutes * 60}",
-                ])
-            else:
-                start_sec = 180 if video_duration > 1800 else 60
-                end_sec = start_sec + (duration_minutes * 60)
-                cmd_fallback.extend(["--download-sections", f"*{start_sec}-{end_sec}"])
-
-            cmd_fallback.append(stream_url)
-            res2 = subprocess.run(cmd_fallback, capture_output=True, text=True, timeout=duration_minutes * 90)
-            if res2.returncode == 0 and os.path.exists(output_path):
-                size_mb = os.path.getsize(output_path) / (1024 * 1024)
-                log.info(f"✅ Downloaded {size_mb:.1f} MB (fallback) → {output_path}")
+    for max_h in (1080, 720):
+        cmd = build_download_command(
+            stream_url=stream_url,
+            output_path=output_path,
+            duration_minutes=duration_minutes,
+            start_seconds=start_seconds,
+            is_live=is_live,
+            video_duration=video_duration,
+            max_filesize=limit_size,
+            max_height=max_h,
+        )
+        log.info("Downloading %dm slice (%dp cap, max %s) from %s", duration_minutes, max_h, limit_size, stream_url)
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=max(120, duration_minutes * 90))
+            if res.returncode == 0 and Path(output_path).exists():
+                size_mb = Path(output_path).stat().st_size / (1024 * 1024)
+                log.info("Downloaded slice %.1f MB -> %s", size_mb, output_path)
                 return True
+            log.warning("yt-dlp (%dp) failed: %s", max_h, (res.stderr or "")[-250:])
+        except subprocess.TimeoutExpired:
+            if Path(output_path).exists():
+                return True
+            log.warning("Download timeout reached at %dp.", max_h)
+        except Exception as exc:
+            log.error("Download error: %s", exc)
+    return False
 
-            log.error(f"Download failed: {result.stderr[-300:]}")
-            return False
-    except subprocess.TimeoutExpired:
-        log.info(f"Download time limit reached → checking {output_path}")
-        return os.path.exists(output_path)
-    except Exception as e:
-        log.error(f"Download error: {e}")
-        return False
 
+def monitor_and_download(
+    once: bool = False,
+    keywords_override: list[str] | None = None,
+    channels_override: list[str] | None = None,
+) -> int:
+    """Discover eligible streams once per cycle and enqueue/process them cleanly."""
+    import clipper
 
-def monitor_and_download(once: bool = False):
-    """
-    Main loop: finds top viewed GTA 6 English gameplay/streams and downloads segments.
-    Picks the #1 highest-viewed video immediately without surfing.
-    """
-    log.info("🎮 GTA 6 ClipBot Monitor started!")
-    log.info("🎯 Selecting top-viewed English creator content...")
+    core_db.init_db()
+    log.info("Stream monitor started (once=%s).", once)
 
     while True:
-        videos = find_top_gta6_videos()
-
-        if not videos:
-            log.info("No new GTA 6 videos found. Retrying in next cycle...")
+        s = core_config.get_settings()
+        candidates = find_top_gta6_videos(
+            keywords_override=keywords_override,
+            channels_override=channels_override,
+        )
+        if not candidates:
+            log.info("No eligible streams found in this cycle.")
         else:
-            # Pick the #1 highest-viewed video immediately — zero surfing delay
-            top_video = videos[0]
-            log.info(
-                f"🔥 SELECTED TOP-VIEWED VIDEO: '{top_video['title']}' by {top_video['channel']} "
-                f"({top_video['view_count']:,} views)"
+            top = candidates[0]
+            ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+            safe_title = sanitize_filename(top.get("title", "stream"), max_len=45)
+            out_file = str(get_clips_dir() / f"{ts}_{safe_title}.mp4")
+
+            ok = download_stream_segment(
+                stream_url=top["url"],
+                output_path=out_file,
+                duration_minutes=s.max_download_minutes,
+                is_live=bool(top.get("is_live_now", False)),
+                video_duration=int(top.get("duration", 0)),
             )
-
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            safe_title = "".join(c for c in top_video["title"] if c.isalnum() or c in " -_")[:50]
-            output_file = os.path.join(OUTPUT_DIR, f"{timestamp}_{safe_title}.mp4")
-
-            success = download_stream_segment(
-                top_video["url"],
-                output_file,
-                duration_minutes=10,
-                is_live=top_video.get("is_live_now", False),
-                video_duration=top_video.get("duration", 0)
-            )
-
-            if success:
-                mark_stream_processed(top_video["id"])
-                log.info(f"✅ Download complete. Triggering highlight clipper: {output_file}")
-                _trigger_clipper(output_file, sync=once)
+            if ok:
+                core_db.mark_source_processed(top["id"], top.get("title", ""))
+                clipper.process_video(
+                    out_file,
+                    prune_source_after=not s.retain_source_files,
+                )
 
         if once:
-            log.info("Run-once completed.")
-            break
-
-        log.info(f"Next check in {STREAM_CHECK_INTERVAL_MINUTES} minutes...")
-        time.sleep(STREAM_CHECK_INTERVAL_MINUTES * 60)
+            return len(candidates)
+        time.sleep(s.stream_check_interval_minutes * 60)
 
 
-def _trigger_clipper(video_path: str, sync: bool = False):
-    """Trigger the clip extractor on a downloaded video."""
-    import clipper
-    if sync:
-        log.info(f"🎬 Processing video synchronously: {video_path}")
-        clipper.process_video(video_path)
-    else:
-        import threading
-        thread = threading.Thread(target=clipper.process_video, args=(video_path,), daemon=True)
-        thread.start()
-        log.info(f"🎬 Clipper started in background for: {video_path}")
-
-
-# Alias for backward compatibility
 monitor_and_process_streams = monitor_and_download
 
 if __name__ == "__main__":
-    run_once = "--once" in sys.argv
-    monitor_and_download(once=run_once)
+    monitor_and_download(once="--once" in sys.argv)

@@ -129,7 +129,7 @@ def _execute_url_or_file_job(job: dict[str, Any]) -> None:
     clip_duration = int(params.get("clip_duration", settings.clip_duration_seconds))
 
     short_paths: list[str] = []
-    if vid_dur <= max(settings.max_clip_duration_seconds, 75):
+    if vid_dur <= settings.clip_duration_seconds + 15:
         _check_not_cancelled(job_id)
         core_db.update_job_status(job_id, "running", stage="formatting")
         short_path = formatter.format_as_short(
