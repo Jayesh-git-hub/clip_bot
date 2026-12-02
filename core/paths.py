@@ -49,7 +49,7 @@ def get_log_file() -> Path:
 
 def get_client_secrets_path() -> Path:
     override = os.environ.get("CLIPBOT_CLIENT_SECRETS", "").strip()
-    if override:
+    if override and Path(override).expanduser().exists():
         return Path(override).expanduser().resolve()
     data_candidate = get_data_dir() / "client_secrets.json"
     if data_candidate.exists():
@@ -59,7 +59,7 @@ def get_client_secrets_path() -> Path:
 
 def get_youtube_token_path() -> Path:
     override = os.environ.get("CLIPBOT_YOUTUBE_TOKEN", "").strip()
-    if override:
+    if override and Path(override).expanduser().exists():
         return Path(override).expanduser().resolve()
     return get_data_dir() / "youtube_token.json"
 

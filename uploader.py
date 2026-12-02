@@ -26,10 +26,13 @@ RETRYABLE_HTTP_STATUSES = {500, 502, 503, 504}
 
 
 def _save_json_credentials(creds: Any, token_path: Path) -> None:
-    token_path.parent.mkdir(parents=True, exist_ok=True)
-    token_path.write_text(creds.to_json(), encoding="utf-8")
-    with contextlib.suppress(OSError):
-        os.chmod(token_path, 0o600)
+    try:
+        token_path.parent.mkdir(parents=True, exist_ok=True)
+        token_path.write_text(creds.to_json(), encoding="utf-8")
+        with contextlib.suppress(OSError):
+            os.chmod(token_path, 0o600)
+    except OSError as exc:
+        log.warning("Could not persist refreshed OAuth token to %s (read-only mount?): %s", token_path, exc)
 
 
 def load_oauth_credentials(token_path: Path | None = None):
