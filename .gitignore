@@ -1,0 +1,36 @@
+# Secrets & OAuth tokens (NEVER commit)
+client_secrets.json
+*client_secret*.json
+youtube_token.json
+.env
+*.pem
+*.key
+
+# Runtime data, logs, DB, media
+data/
+clips/
+shorts/
+*.log
+*.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+settings_override.json
+processed_streams.txt
+uploaded_videos.txt
+upload_queue.json
+video_counter.txt
+frame_stacked_test.jpg
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/

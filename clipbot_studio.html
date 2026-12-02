@@ -1,0 +1,902 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>clipbot studio</title>
+  <meta name="description" content="autonomous short-form clipping, 9:16 vertical formatting, and publishing.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&family=Onest:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+/* Hallmark · shape: workbench · genre: modern-minimal · theme: Ultraviolet (by request) · job: try · draw: video-clipper-c489
+ * hero: stage · nav: edge-aligned · footer: mast · imagery: the product · signature: live 9:16 layout transformer · ultraviolet: night
+ * axes: dark/geometric-sans/cool · posture: committed · contrast: pass · fold: pass · v2.0.0 */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V4 · weakest: V, dark creator palette; tightened typography to Outfit lowercase and tabular figures */
+/* Hallmark · waive 47b · one frame with real video crop inside · the preview frame is the product being inspected */
+
+:root {
+  color-scheme: dark;
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+
+  --text-xs: 0.8125rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.25rem;
+  --text-xl: 1.5625rem;
+  --text-2xl: 1.953rem;
+  --text-3xl: 2.441rem;
+  --text-display-s: clamp(2.25rem, 4vw + 0.5rem, 3.75rem);
+  --text-display: clamp(2.75rem, 5vw + 1rem, 5.25rem);
+  --text-section: clamp(2rem, 2.5vw + 1rem, 3.5rem);
+  --text-title: clamp(1.25rem, 0.75vw + 0.875rem, 1.625rem);
+  --text-lead: clamp(1.125rem, 0.35vw + 1rem, 1.375rem);
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms;
+  --dur-short: 220ms;
+  --dur-long: 420ms;
+
+  --color-paper: oklch(14% 0.02 290);
+  --color-paper-2: oklch(17.5% 0.025 290);
+  --color-paper-3: oklch(21% 0.03 290);
+  --color-ink: oklch(92% 0.04 300);
+  --color-ink-2: oklch(80% 0.05 300);
+  --color-muted: oklch(68% 0.06 300);
+  --color-rule: oklch(28% 0.04 290);
+  --color-rule-2: oklch(44% 0.07 292);
+  --color-accent: oklch(55% 0.25 290);
+  --color-accent-deep: oklch(48% 0.24 290);
+  --color-accent-soft: oklch(36% 0.09 293);
+  --color-accent-ink: oklch(97% 0.01 300);
+  --color-focus: oklch(62% 0.22 290);
+
+  --color-yellow-ink: oklch(90% 0.18 100);
+  --color-cyan-ink: oklch(85% 0.14 220);
+  --color-white-ink: oklch(98% 0.01 300);
+  --color-film-ground: oklch(9% 0.01 290);
+  --color-film-subground: oklch(12% 0.015 290);
+  --color-rec-dot: oklch(60% 0.22 25);
+
+  --font-display: "Outfit", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-body: "Onest", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-outlier: "JetBrains Mono", ui-monospace, monospace;
+
+  --radius-card: 16px;
+  --radius-pill: 999px;
+  --rule-hair: 1px;
+  --shadow-card: 0 1px 3px oklch(10% 0.02 290 / 0.4);
+  --tracking-display: -0.03em;
+  --display-weight: 500;
+  --container: 1440px;
+  --gutter: 64px;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html, body { overflow-x: clip; margin: 0; padding: 0; }
+html {
+  scrollbar-color: var(--color-muted) var(--color-paper);
+  scroll-padding-top: var(--space-3xl);
+}
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: var(--text-md);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  caret-color: var(--color-accent);
+}
+::selection {
+  background: color-mix(in oklab, var(--color-accent) 25%, transparent);
+}
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+button:disabled, input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+h1, h2, h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: var(--display-weight);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.05;
+  text-transform: lowercase;
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-wrap: balance;
+}
+h1 { font-size: var(--text-display); max-width: 18ch; }
+h2 { font-size: var(--text-section); max-width: 28ch; }
+h3 { font-size: var(--text-title); line-height: 1.2; max-width: 36ch; }
+
+p { margin: 0; text-wrap: pretty; }
+p:not([class]) { max-width: 65ch; }
+.lead {
+  font-size: var(--text-lead);
+  line-height: 1.45;
+  color: var(--color-ink-2);
+  max-width: 52ch;
+}
+
+.num, .figure {
+  font-variant-numeric: tabular-nums;
+}
+
+.container {
+  width: 100%;
+  max-width: var(--container);
+  margin-inline: auto;
+  padding-inline: var(--gutter);
+}
+
+.chrome-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block: var(--space-md);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+}
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  text-decoration: none;
+  color: var(--color-ink);
+}
+.brand-mark-square {
+  width: 12px;
+  height: 12px;
+  background: var(--color-accent);
+  border-radius: 2px;
+  display: inline-block;
+}
+.brand-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: var(--text-md);
+  letter-spacing: var(--tracking-display);
+  text-transform: lowercase;
+}
+.nav-status {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+.nav-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1;
+  text-transform: lowercase;
+  white-space: nowrap;
+  padding: var(--space-sm) var(--space-lg);
+  border: var(--rule-hair) solid transparent;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background-color var(--dur-micro) var(--ease-out),
+              border-color var(--dur-micro) var(--ease-out),
+              color var(--dur-micro) var(--ease-out),
+              transform var(--dur-micro) var(--ease-out);
+}
+.btn:active {
+  transform: scale(0.98);
+}
+.btn--primary {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+.btn--primary:hover {
+  background: var(--color-accent-deep);
+}
+.btn--secondary {
+  background: transparent;
+  border-color: var(--color-rule-2);
+  color: var(--color-ink);
+}
+.btn--secondary:hover {
+  background: var(--color-paper-2);
+  border-color: var(--color-muted);
+}
+.btn--small {
+  padding: var(--space-xs) var(--space-md);
+  font-size: var(--text-xs);
+}
+
+.stage-hero {
+  padding-block: var(--space-2xl);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-xl);
+  align-items: center;
+}
+.stage-hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.hero-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  margin-top: var(--space-xs);
+}
+
+.workbench-card {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  border-radius: var(--radius-card);
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+  box-shadow: var(--shadow-card);
+}
+.workbench-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  padding-bottom: var(--space-sm);
+}
+.workbench-title {
+  font-family: var(--font-display);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-transform: lowercase;
+  color: var(--color-ink-2);
+}
+.workbench-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.4fr);
+  gap: var(--space-lg);
+  align-items: center;
+}
+
+.canvas-viewport {
+  width: 172px;
+  aspect-ratio: 9 / 16;
+  border-radius: var(--radius-card);
+  background: var(--color-film-ground);
+  border: var(--rule-hair) solid var(--color-rule-2);
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  margin-inline: auto;
+}
+.canvas-stream-crop {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.canvas-facecam-lane {
+  width: 100%;
+  height: 40%;
+  background: var(--color-paper-3);
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+.canvas-facecam-lane.active {
+  display: flex;
+}
+.canvas-gameplay-lane {
+  width: 100%;
+  height: 100%;
+  background: var(--color-film-subground);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+.ambient-backdrop-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--color-accent-soft);
+  filter: blur(14px);
+  opacity: 0.35;
+}
+.gameplay-16-9-box {
+  width: 90%;
+  aspect-ratio: 16 / 9;
+  background: var(--color-paper-2);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--space-2xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 2;
+  transition: transform var(--dur-short) var(--ease-out);
+}
+.gameplay-16-9-box.climax-zoom {
+  transform: scale(1.15);
+}
+.lane-tag {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  text-transform: lowercase;
+}
+.rec-signal {
+  position: absolute;
+  top: var(--space-xs);
+  right: var(--space-xs);
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-rec-dot);
+}
+
+.canvas-hook-headline {
+  position: absolute;
+  top: var(--space-xs);
+  left: var(--space-xs);
+  right: var(--space-xs);
+  z-index: 10;
+  background: var(--color-film-ground);
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--space-2xs);
+  padding: var(--space-2xs) var(--space-xs);
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-yellow-ink);
+  cursor: pointer;
+  user-select: none;
+}
+.canvas-subtitle-anchor {
+  position: absolute;
+  bottom: 34px;
+  left: var(--space-xs);
+  right: var(--space-xs);
+  z-index: 10;
+  text-align: center;
+  pointer-events: none;
+}
+.canvas-subtitle-text {
+  display: inline-block;
+  background: var(--color-film-ground);
+  border: var(--rule-hair) solid var(--color-rule);
+  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--space-2xs);
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-yellow-ink);
+  letter-spacing: -0.01em;
+}
+.canvas-watermark {
+  position: absolute;
+  bottom: var(--space-2xs);
+  right: var(--space-xs);
+  z-index: 10;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.controls-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.control-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.control-label {
+  font-size: var(--text-xs);
+  font-family: var(--font-display);
+  font-weight: 500;
+  color: var(--color-muted);
+  text-transform: lowercase;
+}
+.pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.pill-option {
+  padding: var(--space-xs) var(--space-md);
+  border-radius: var(--radius-pill);
+  border: var(--rule-hair) solid var(--color-rule);
+  background: transparent;
+  color: var(--color-ink-2);
+  font-family: var(--font-display);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  text-transform: lowercase;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-micro) var(--ease-out),
+              border-color var(--dur-micro) var(--ease-out),
+              color var(--dur-micro) var(--ease-out);
+}
+.pill-option:hover {
+  background: var(--color-paper-3);
+  color: var(--color-ink);
+}
+.pill-option.active {
+  background: var(--color-accent-soft);
+  border-color: var(--color-accent);
+  color: var(--color-ink);
+}
+
+.climax-pulse-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-sm);
+  background: var(--color-paper-3);
+  border-radius: var(--radius-card);
+  border: var(--rule-hair) solid var(--color-rule);
+}
+.climax-info {
+  display: flex;
+  flex-direction: column;
+}
+.climax-label {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-ink);
+  text-transform: lowercase;
+}
+.climax-sub {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.section-divider {
+  border: 0;
+  border-top: var(--rule-hair) solid var(--color-rule);
+  margin-block: var(--space-2xl);
+}
+
+.architecture-section {
+  padding-block: var(--space-xl);
+}
+.architecture-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-lg);
+  margin-top: var(--space-lg);
+}
+.architecture-card {
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  border-radius: var(--radius-card);
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.architecture-tag {
+  font-size: var(--text-xs);
+  color: var(--color-accent);
+  font-family: var(--font-display);
+  font-weight: 500;
+  text-transform: lowercase;
+}
+
+.calculator-section {
+  padding-block: var(--space-xl);
+}
+.calculator-box {
+  background: var(--color-paper-2);
+  border-radius: var(--radius-card);
+  padding: var(--space-xl);
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: var(--space-xl);
+  align-items: center;
+}
+.slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+}
+.slider-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+input[type="range"] {
+  width: 100%;
+  accent-color: var(--color-accent);
+}
+.calculator-results {
+  background: var(--color-paper-3);
+  border-radius: var(--radius-card);
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+.result-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  border-bottom: var(--rule-hair) solid var(--color-rule);
+  padding-bottom: var(--space-xs);
+}
+.result-label {
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+  text-transform: lowercase;
+}
+.result-figure {
+  font-family: var(--font-display);
+  font-size: var(--text-xl);
+  font-weight: 300;
+  color: var(--color-ink);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.result-figure--accent {
+  color: var(--color-accent);
+  font-weight: 500;
+}
+
+.chrome-footer {
+  border-top: var(--rule-hair) solid var(--color-rule);
+  padding-block: var(--space-xl);
+  margin-top: var(--space-2xl);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+.footer-mast {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+.footer-meta {
+  display: flex;
+  gap: var(--space-lg);
+}
+
+@media (max-width: 60rem) {
+  :root {
+    --gutter: 24px;
+  }
+  .stage-hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workbench-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .architecture-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .calculator-box {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+  </style>
+</head>
+<body>
+
+  <header class="container">
+    <nav class="chrome-nav">
+      <a href="#stage" class="brand-mark">
+        <span class="brand-mark-square"></span>
+        <span class="brand-name">clipbot studio</span>
+      </a>
+      <span class="nav-status">autonomous publishing pipeline active</span>
+      <div class="nav-actions">
+        <a href="#calculator" class="btn btn--secondary btn--small">economics</a>
+        <a href="#stage" class="btn btn--primary btn--small">open layout workbench</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- HERO: STAGE POSTURE -->
+    <section id="stage" class="stage-hero">
+      <div class="stage-hero-copy">
+        <h1>autonomous short-form clipping for streams</h1>
+        <p class="lead">detects audio energy peaks, frames 9:16 layouts, and publishes to youtube.</p>
+        <div class="hero-actions">
+          <a href="#workbench" class="btn btn--primary">test layout geometry</a>
+          <a href="#architecture" class="btn btn--secondary">pipeline specs</a>
+        </div>
+      </div>
+
+      <!-- STAGE VISUAL: INTERACTIVE WORKBENCH -->
+      <div id="workbench" class="workbench-card">
+        <div class="workbench-header">
+          <span class="workbench-title">9:16 vertical stream re-framer</span>
+          <span class="nav-status">cfr 30fps • 1080x1920</span>
+        </div>
+
+        <div class="workbench-grid">
+          <!-- 9:16 CANVAS PREVIEW -->
+          <div class="canvas-viewport">
+            <div id="hook-banner" class="canvas-hook-headline" onclick="cycleHook()">
+              how did he survive this?!
+            </div>
+
+            <div class="canvas-stream-crop">
+              <div id="facecam-box" class="canvas-facecam-lane">
+                <span class="lane-tag">streamer cam</span>
+                <span class="rec-signal"></span>
+              </div>
+              <div class="canvas-gameplay-lane">
+                <div class="ambient-backdrop-fill"></div>
+                <div id="gameplay-box" class="gameplay-16-9-box">
+                  <span class="lane-tag">16:9 gameplay</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="canvas-subtitle-anchor">
+              <span id="subtitle-element" class="canvas-subtitle-text">no way bro pulled this off</span>
+            </div>
+            <div class="canvas-watermark">@channel</div>
+          </div>
+
+          <!-- CONTROLS -->
+          <div class="controls-column">
+            <div class="control-block">
+              <span class="control-label">framing geometry</span>
+              <div class="pill-group">
+                <button type="button" id="btn-layout-blur" class="pill-option active" onclick="setLayout('blur')">
+                  blurred backdrop
+                </button>
+                <button type="button" id="btn-layout-split" class="pill-option" onclick="setLayout('split')">
+                  split facecam top
+                </button>
+              </div>
+            </div>
+
+            <div class="control-block">
+              <span class="control-label">subtitle styling</span>
+              <div class="pill-group">
+                <button type="button" id="sub-yellow" class="pill-option active" onclick="setSubtitleColor('yellow')">
+                  electric yellow
+                </button>
+                <button type="button" id="sub-white" class="pill-option" onclick="setSubtitleColor('white')">
+                  pure white
+                </button>
+                <button type="button" id="sub-cyan" class="pill-option" onclick="setSubtitleColor('cyan')">
+                  neon cyan
+                </button>
+              </div>
+            </div>
+
+            <div class="climax-pulse-trigger">
+              <div class="climax-info">
+                <span class="climax-label">audio energy spike</span>
+                <span class="climax-sub">+14.2 db climax peak detected</span>
+              </div>
+              <button type="button" class="btn btn--secondary btn--small" onclick="simulateClimaxPulse()">
+                pulse zoom
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <hr class="section-divider">
+
+    <!-- ARCHITECTURE SPECIFICATIONS -->
+    <section id="architecture" class="architecture-section">
+      <h2>frame-accurate media engineering</h2>
+      <p class="lead">built without client-side slop. locked to broadcast and platform standards.</p>
+
+      <div class="architecture-grid">
+        <div class="architecture-card">
+          <h3>cfr 30fps lock</h3>
+          <p>strict constant frame rate resampling with aresample prevents audio synchronization drift across hard cuts.</p>
+        </div>
+
+        <div class="architecture-card">
+          <h3>260px margin guard</h3>
+          <p>subtitles rendered in arial black are anchored strictly above youtube shorts engagement buttons and captions.</p>
+        </div>
+
+        <div class="architecture-card">
+          <h3>transient prune</h3>
+          <p>source streams are discarded post-extraction. only finalized 60-second vertical reels persist to local storage.</p>
+        </div>
+      </div>
+    </section>
+
+    <hr class="section-divider">
+
+    <!-- REVENUE & THROUGHPUT CALCULATOR -->
+    <section id="calculator" class="calculator-section">
+      <h2>creator economics modeler</h2>
+      <p class="lead">projected throughput and ad earnings based on shorts rpm metrics.</p>
+
+      <div class="calculator-box">
+        <div class="slider-group">
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="control-label">daily short reels</span>
+              <span id="label-daily-reels" class="num">5</span>
+            </div>
+            <input type="range" id="input-daily-reels" min="1" max="15" value="5" oninput="updateModel()">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="control-label">average views per reel</span>
+              <span id="label-avg-views" class="num">25,000</span>
+            </div>
+            <input type="range" id="input-avg-views" min="5000" max="100000" step="5000" value="25000" oninput="updateModel()">
+          </div>
+
+          <div class="slider-row">
+            <div class="slider-meta">
+              <span class="control-label">shorts rpm payout</span>
+              <span id="label-rpm" class="num">$0.07</span>
+            </div>
+            <input type="range" id="input-rpm" min="0.04" max="0.12" step="0.01" value="0.07" oninput="updateModel()">
+          </div>
+        </div>
+
+        <div class="calculator-results">
+          <div class="result-item">
+            <span class="result-label">monthly reels</span>
+            <span id="calc-monthly-reels" class="result-figure num">150</span>
+          </div>
+          <div class="result-item">
+            <span class="result-label">monthly views</span>
+            <span id="calc-monthly-views" class="result-figure num">3,750,000</span>
+          </div>
+          <div class="result-item">
+            <span class="result-label">projected earnings</span>
+            <span id="calc-earnings" class="result-figure result-figure--accent num">$262.50</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container chrome-footer">
+    <div class="footer-mast">
+      <div class="brand-mark">
+        <span class="brand-mark-square"></span>
+        <span class="brand-name">clipbot studio</span>
+      </div>
+      <p>autonomous horizontal-to-vertical media intelligence for streaming creators.</p>
+    </div>
+    <div class="footer-meta">
+      <span>launch with start_clipbot.bat</span>
+      <span>ffmpeg 7.x • whisper</span>
+    </div>
+  </footer>
+
+  <script>
+    const hooks = [
+      "how did he survive this?!",
+      "wait till the end...",
+      "the cleanest escape in gta history",
+      "nobody saw this coming",
+      "watch the minimap right now"
+    ];
+    let currentHookIndex = 0;
+
+    function cycleHook() {
+      currentHookIndex = (currentHookIndex + 1) % hooks.length;
+      document.getElementById('hook-banner').textContent = hooks[currentHookIndex];
+    }
+
+    function setLayout(mode) {
+      const facecam = document.getElementById('facecam-box');
+      const btnBlur = document.getElementById('btn-layout-blur');
+      const btnSplit = document.getElementById('btn-layout-split');
+
+      if (mode === 'split') {
+        facecam.classList.add('active');
+        btnSplit.classList.add('active');
+        btnBlur.classList.remove('active');
+      } else {
+        facecam.classList.remove('active');
+        btnBlur.classList.add('active');
+        btnSplit.classList.remove('active');
+      }
+    }
+
+    function setSubtitleColor(palette) {
+      const el = document.getElementById('subtitle-element');
+      const bYellow = document.getElementById('sub-yellow');
+      const bWhite = document.getElementById('sub-white');
+      const bCyan = document.getElementById('sub-cyan');
+
+      bYellow.classList.remove('active');
+      bWhite.classList.remove('active');
+      bCyan.classList.remove('active');
+
+      if (palette === 'white') {
+        el.style.color = 'var(--color-white-ink)';
+        bWhite.classList.add('active');
+      } else if (palette === 'cyan') {
+        el.style.color = 'var(--color-cyan-ink)';
+        bCyan.classList.add('active');
+      } else {
+        el.style.color = 'var(--color-yellow-ink)';
+        bYellow.classList.add('active');
+      }
+    }
+
+    function simulateClimaxPulse() {
+      const box = document.getElementById('gameplay-box');
+      box.classList.add('climax-zoom');
+      setTimeout(() => {
+        box.classList.remove('climax-zoom');
+      }, 350);
+    }
+
+    function updateModel() {
+      const reels = parseInt(document.getElementById('input-daily-reels').value, 10);
+      const views = parseInt(document.getElementById('input-avg-views').value, 10);
+      const rpm = parseFloat(document.getElementById('input-rpm').value);
+
+      document.getElementById('label-daily-reels').textContent = reels.toString();
+      document.getElementById('label-avg-views').textContent = views.toLocaleString();
+      document.getElementById('label-rpm').textContent = '$' + rpm.toFixed(2);
+
+      const monthlyReels = reels * 30;
+      const monthlyViews = monthlyReels * views;
+      const earnings = (monthlyViews / 1000) * rpm;
+
+      document.getElementById('calc-monthly-reels').textContent = monthlyReels.toLocaleString();
+      document.getElementById('calc-monthly-views').textContent = monthlyViews.toLocaleString();
+      document.getElementById('calc-earnings').textContent = '$' + earnings.toFixed(2);
+    }
+  </script>
+</body>
+</html>
