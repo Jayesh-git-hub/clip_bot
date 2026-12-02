@@ -4,46 +4,59 @@
  * axes: night/geometric-sans/cool · posture: committed · contrast: pass · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: form spacing, settled with 8px scale */
 
-ClipBot Studio — Professional Vertical Video Automation Platform
-Engineered to Hallmark craft standards:
-- Precision tokens declared at :root (Ultraviolet night colourway)
-- Zero generic gradients or emoji-as-icon noise
-- Micro transitions without transition:all
-- Clear visual hierarchy with Outfit and Onest typography
+ClipBot Studio — Decoupled Local-First Vertical Video Automation UI
+Streamlit strictly inserts jobs, persists settings, and renders live SQLite/log state.
 """
 
-import os
-import sys
+from __future__ import annotations
+
 import json
+import os
 import time
-import shutil
-import logging
 from pathlib import Path
-from datetime import datetime
+
 import streamlit as st
 
-# Ensure local clipbot directory is in sys.path
-BASE_DIR = Path(__file__).resolve().parent
-if str(BASE_DIR) not in sys.path:
-    sys.path.insert(0, str(BASE_DIR))
-
-import config
 import storage_manager
-import formatter
-import clipper
-import uploader
-import monitor
+from core import config as core_config
+from core import db as core_db
+from core.logging_setup import setup_logging
+from core.paths import (
+    get_client_secrets_path,
+    get_clips_dir,
+    get_log_file,
+    get_shorts_dir,
+    get_youtube_token_path,
+    safe_join,
+)
 
-# Streamlit Page Configuration
+log = setup_logging("ui")
+
+core_db.init_db()
+core_db.migrate_legacy_flat_files()
+
+STAGE_PROGRESS = {
+    "queued": 0.05,
+    "downloading": 0.20,
+    "detecting": 0.40,
+    "clipping": 0.60,
+    "formatting": 0.80,
+    "queueing": 0.92,
+    "completed": 1.0,
+    "cancelled": 0.0,
+    "failed": 0.0,
+}
+
 st.set_page_config(
     page_title="clipbot studio",
     page_icon="■",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
 # ─── HALLMARK ULTRAVIOLET (NIGHT) DESIGN SYSTEM ───────────────────────────────
-st.markdown("""
+st.markdown(
+    """
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -53,6 +66,7 @@ st.markdown("""
         --color-bg: #09080e;
         --color-surface: #12101a;
         --color-surface-hover: #191724;
+        --color-surface-elevated: #1f1c2e;
         --color-surface-card: #14121d;
         --color-ink: #f1eff8;
         --color-ink-secondary: #c2bed4;
@@ -75,7 +89,6 @@ st.markdown("""
         --dur-short: 150ms;
     }
 
-    /* Global Viewport Reset */
     html, body {
         overflow-x: clip !important;
         background-color: var(--color-bg) !important;
@@ -86,14 +99,11 @@ st.markdown("""
         font-family: var(--font-body) !important;
         letter-spacing: -0.01em;
     }
-
     .block-container {
         padding-top: 1.5rem !important;
         padding-bottom: 2.5rem !important;
         max-width: 1380px !important;
     }
-
-    /* Typography Hierarchy */
     h1, h2, h3, h4, h5, h6 {
         font-family: var(--font-display) !important;
         font-weight: 500 !important;
@@ -123,8 +133,6 @@ st.markdown("""
         margin-bottom: 24px;
         font-weight: 400;
     }
-
-    /* Hallmark Metrics Grid */
     .metric-row {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
@@ -155,8 +163,6 @@ st.markdown("""
         color: var(--color-ink);
         margin-top: 6px;
     }
-
-    /* Hallmark Surface Panel */
     .workbench-panel {
         background-color: var(--color-surface);
         border: 1px solid var(--color-rule);
@@ -164,8 +170,6 @@ st.markdown("""
         padding: 24px;
         margin-bottom: 20px;
     }
-
-    /* Hallmark Status Pills (Lower Case, Untracked, Strict Contrast) */
     .pill {
         display: inline-flex;
         align-items: center;
@@ -192,8 +196,6 @@ st.markdown("""
         color: #fbbf24;
         border: 1px solid rgba(245, 158, 11, 0.28);
     }
-
-    /* Hallmark Tabs */
     .stTabs [data-baseweb="tab-list"] {
         gap: 4px;
         background-color: var(--color-surface) !important;
@@ -218,8 +220,6 @@ st.markdown("""
         color: var(--color-ink) !important;
         border: 1px solid var(--color-rule-active) !important;
     }
-
-    /* Hallmark Form Controls */
     .stButton > button[kind="primary"] {
         background-color: var(--color-accent) !important;
         color: var(--color-accent-ink) !important;
@@ -255,8 +255,6 @@ st.markdown("""
         outline: 2px solid var(--color-accent) !important;
         outline-offset: 2px !important;
     }
-
-    /* Native Inputs */
     .stTextInput input, .stTextArea textarea, .stSelectbox select {
         background-color: var(--color-surface-card) !important;
         border: 1px solid var(--color-rule) !important;
@@ -269,8 +267,6 @@ st.markdown("""
         border-color: var(--color-accent) !important;
         outline: none !important;
     }
-
-    /* Video Card in Library */
     .video-card {
         background-color: var(--color-surface);
         border: 1px solid var(--color-rule);
@@ -283,118 +279,105 @@ st.markdown("""
         border-color: var(--color-rule-active);
     }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 
-# ─── STATE & CREDENTIAL HELPERS ───────────────────────────────────────────────
+# ─── STATE & AUTH HELPERS ─────────────────────────────────────────────────────
 
 def check_youtube_auth() -> tuple[bool, str]:
-    """Check whether OAuth token exists and is valid."""
-    token_path = Path(config.YOUTUBE_CREDENTIALS_CACHE)
-    secrets_path = Path(config.YOUTUBE_CLIENT_SECRETS)
+    """Verify OAuth token JSON exists and is usable."""
+    secrets_path = get_client_secrets_path()
+    token_path = get_youtube_token_path()
     if not secrets_path.exists():
         return False, "missing client secrets"
     if not token_path.exists():
         return False, "authentication required"
     try:
-        import pickle
-        with open(token_path, "rb") as f:
-            creds = pickle.load(f)
+        from google.oauth2.credentials import Credentials
+
+        creds = Credentials.from_authorized_user_file(
+            str(token_path),
+            ["https://www.googleapis.com/auth/youtube.upload"],
+        )
         if creds and creds.valid:
             return True, "connected"
-        elif creds and creds.expired and creds.refresh_token:
+        if creds and creds.expired and creds.refresh_token:
             return True, "token auto-refresh ready"
-        else:
-            return False, "token invalid"
-    except Exception as e:
-        return False, f"auth error: {e}"
-
-
-def get_uploaded_videos_count() -> int:
-    """Read number of uploaded videos recorded today."""
-    log_file = Path(config.BASE_DIR / "uploaded_videos.txt")
-    if not log_file.exists():
-        return 0
-    today_str = datetime.now().strftime("%Y-%m-%d")
-    count = 0
-    try:
-        with open(log_file, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.startswith(today_str):
-                    count += 1
+        return False, "token invalid"
     except Exception:
-        pass
-    return count
+        return False, "re-authentication required (legacy token format)"
 
 
-def load_uploaded_db() -> dict:
-    """Return dict of {video_basename: (video_id, title, upload_time)}."""
-    db = {}
-    log_file = Path(config.BASE_DIR / "uploaded_videos.txt")
-    if not log_file.exists():
-        return db
-    try:
-        with open(log_file, "r", encoding="utf-8") as f:
-            for line in f:
-                parts = line.strip().split(" | ")
-                if len(parts) >= 4:
-                    iso_time, vid_id, title, file_path = parts[0], parts[1], parts[2], parts[3]
-                    base = Path(file_path).stem
-                    db[base] = (vid_id, title, iso_time)
-    except Exception:
-        pass
-    return db
-
+settings = core_config.get_settings()
+auth_ok, auth_msg = check_youtube_auth()
+quota = core_db.get_quota_status(
+    daily_quota_units=settings.daily_quota_units,
+    upload_cost=settings.upload_quota_cost,
+)
+storage_stats = storage_manager.get_storage_stats()
+jobs_recent = core_db.list_jobs(limit=25)
+active_jobs = [j for j in jobs_recent if j["status"] in {"pending", "running", "retry_wait"}]
 
 # ─── SIDEBAR CHROME ───────────────────────────────────────────────────────────
 
 with st.sidebar:
-    st.markdown("""
+    st.markdown(
+        """
     <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
         <div class="brand-mark"></div>
         <div style="font-family:var(--font-display); font-size:18px; font-weight:600; color:var(--color-ink);">clipbot studio</div>
     </div>
-    """, unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
-    auth_ok, auth_msg = check_youtube_auth()
     if auth_ok:
         st.markdown(f'<span class="pill pill-active">● youtube {auth_msg}</span>', unsafe_allow_html=True)
     else:
         st.markdown(f'<span class="pill pill-warning">▲ youtube {auth_msg}</span>', unsafe_allow_html=True)
 
     st.write("")
-    uploads_today = get_uploaded_videos_count()
-    st.caption(f"daily quota usage: **{uploads_today}** of **{config.MAX_UPLOADS_PER_DAY}** posts")
-    st.progress(min(1.0, uploads_today / max(1, config.MAX_UPLOADS_PER_DAY)))
+    st.caption(
+        f"quota ({quota['date_pt']} PT): **{quota['units_used']:,} / {quota['daily_quota_units']:,} units** "
+        f"(**{quota['uploads_remaining']}** uploads left)"
+    )
+    st.progress(min(1.0, quota["units_used"] / max(1, quota["daily_quota_units"])))
 
     st.divider()
-    storage_stats = storage_manager.get_storage_stats()
     st.caption(f"local cache: **{storage_stats['total_used_mb']:.1f} mb** in use")
-    st.caption(f"library inventory: {storage_stats['shorts_count']} shorts · {storage_stats['clips_count']} raw clips")
+    st.caption(f"inventory: {storage_stats['shorts_count']} shorts · {storage_stats['clips_count']} raw clips")
 
     if st.button("clean raw cache", use_container_width=True):
         freed = storage_manager.prune_raw_streams()
         st.success(f"pruned raw stream cache ({freed} files cleared)")
-        time.sleep(0.4)
+        time.sleep(0.3)
         st.rerun()
 
     st.divider()
-    st.caption(f"active preset: **{config.CURRENT_NICHE}**")
-    st.caption(f"watermark: **{config.WATERMARK_TEXT}**")
-    st.caption(f"instant publish: **{'enabled' if config.AUTO_UPLOAD_IMMEDIATELY else 'queued'}**")
+    st.caption(f"active preset: **{settings.current_niche}**")
+    st.caption(f"watermark: **{settings.watermark_text}**")
+    st.caption(f"source policy: **{settings.source_policy}**")
+    st.caption(f"upload privacy: **{settings.privacy_status}**")
+    st.caption(f"auto-queue upload: **{'enabled' if settings.auto_upload_immediately else 'manual approval'}**")
 
 
 # ─── HEADER & METRICS STRIP ───────────────────────────────────────────────────
 
-st.markdown("""
+st.markdown(
+    """
 <div class="brand-wordmark">
     <div class="brand-mark"></div>
     clipbot studio
 </div>
-<div class="brand-subhead">autonomous video highlight extraction, 9:16 reframe engine, and multi-platform publishing</div>
-""", unsafe_allow_html=True)
+<div class="brand-subhead">local-first vertical video pipeline with background sqlite worker & youtube quota ledger</div>
+""",
+    unsafe_allow_html=True,
+)
 
-st.markdown(f"""
+st.markdown(
+    f"""
 <div class="metric-row">
     <div class="metric-tile">
         <div class="metric-title">channel state</div>
@@ -403,43 +386,49 @@ st.markdown(f"""
         </div>
     </div>
     <div class="metric-tile">
-        <div class="metric-title">24h uploads</div>
-        <div class="metric-value">{uploads_today} / {config.MAX_UPLOADS_PER_DAY}</div>
+        <div class="metric-title">quota remaining (pt)</div>
+        <div class="metric-value">{quota['uploads_remaining']} left ({quota['remaining_units']:,} u)</div>
+    </div>
+    <div class="metric-tile">
+        <div class="metric-title">active worker jobs</div>
+        <div class="metric-value">{len(active_jobs)}</div>
     </div>
     <div class="metric-tile">
         <div class="metric-title">ready shorts</div>
         <div class="metric-value">{storage_stats['shorts_count']}</div>
     </div>
-    <div class="metric-tile">
-        <div class="metric-title">cache footprint</div>
-        <div class="metric-value">{storage_stats['total_used_mb']:.0f} mb</div>
-    </div>
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-
-st.markdown(f"""
+st.markdown(
+    f"""
 <div class="workbench-panel" style="border-color: rgba(245, 158, 11, 0.35); padding: 14px 18px; margin-bottom: 18px; font-size: 13px; color: var(--color-ink-secondary);">
     <b style="color: #fbbf24;">compliance & platform policy notice:</b>
-    only process footage you own (<code>own</code>), have explicit written permission and attribution for (<code>licensed</code>), or uploaded locally (<code>local_upload</code>).
-    automated re-uploading of third-party content violates youtube's reused-content & copyright policies, and automated downloading may violate platform terms of service (yt-dlp).
-    uploads default to <b>private</b> until manually approved. active policy: <b>{config.SOURCE_POLICY}</b>.
+    only process footage you own (<code>own</code>), hold explicit written permission and attribution for (<code>licensed</code>), or upload locally (<code>local_upload</code>).
+    automated re-uploading of third-party content violates youtube reused-content & copyright policies, and automated downloading may violate platform terms of service (yt-dlp).
+    uploads default to <b>{settings.privacy_status}</b> until approved. active policy: <b>{settings.source_policy}</b>.
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 # ─── PRIMARY WORKBENCH TABS ───────────────────────────────────────────────────
 
-tab_studio, tab_monitor, tab_library, tab_monetize, tab_settings = st.tabs([
-    "studio",
-    "stream monitor",
-    "shorts library",
-    "monetization",
-    "system & storage"
-])
-
+tab_studio, tab_jobs, tab_monitor, tab_library, tab_monetize, tab_settings = st.tabs(
+    [
+        "studio",
+        f"worker queue ({len(active_jobs)})",
+        "stream monitor",
+        "shorts library",
+        "monetization",
+        "system & storage",
+    ]
+)
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# TAB 1: STUDIO (DIRECT CLIPPING & FORMATTING)
+# TAB 1: STUDIO (ENQUEUE NON-BLOCKING RENDER JOBS)
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_studio:
     col_input, col_config = st.columns([3, 2])
@@ -448,419 +437,501 @@ with tab_studio:
         st.markdown("<h3 style='font-size:16px; margin-bottom:12px;'>source material</h3>", unsafe_allow_html=True)
         input_type = st.radio(
             "choose source:",
-            ["stream url", "local upload", "existing clip"],
+            ["local upload", "existing clip", "stream url"],
             horizontal=True,
-            label_visibility="collapsed"
+            label_visibility="collapsed",
         )
 
         video_url = ""
         uploaded_file = None
         selected_raw_clip = None
+        start_sec = 0
+        duration_min = min(5, settings.max_download_minutes)
 
         if input_type == "stream url":
             video_url = st.text_input(
                 "stream or vod url:",
-                placeholder="https://www.youtube.com/watch?v=... or twitch vod"
+                placeholder="https://www.youtube.com/watch?v=... (slice downloaded only)",
             )
+            c_s1, c_s2 = st.columns(2)
+            with c_s1:
+                start_sec = int(st.number_input("slice start offset (seconds):", min_value=0, value=0, step=30))
+            with c_s2:
+                duration_min = int(
+                    st.number_input(
+                        f"slice length (minutes, max {settings.max_download_minutes}):",
+                        min_value=1,
+                        max_value=settings.max_download_minutes,
+                        value=min(5, settings.max_download_minutes),
+                    )
+                )
         elif input_type == "local upload":
             uploaded_file = st.file_uploader(
-                "drop raw 16:9 gameplay or recording:",
-                type=["mp4", "mov", "mkv"]
+                f"drop raw video (max {settings.max_upload_size_mb} mb):",
+                type=["mp4", "mov", "mkv"],
             )
         else:
-            raw_clips_list = sorted(list(Path(config.OUTPUT_DIR).rglob("*.mp4")), key=os.path.getmtime, reverse=True)
-            clip_options = [str(f.relative_to(config.BASE_DIR)) for f in raw_clips_list if "_SHORT" not in f.name]
+            clips_root = get_clips_dir()
+            raw_clips_list = sorted(list(clips_root.rglob("*.mp4")), key=os.path.getmtime, reverse=True)
+            clip_options = [str(f.relative_to(clips_root)) for f in raw_clips_list if "_SHORT" not in f.name]
             if clip_options:
                 chosen_clip_rel = st.selectbox("select local clip:", clip_options)
-                selected_raw_clip = str(config.BASE_DIR / chosen_clip_rel)
+                selected_raw_clip = str(clips_root / chosen_clip_rel)
             else:
-                st.caption("no clips found in storage directory")
+                st.caption("no raw clips found in data/clips")
 
         st.markdown("<h3 style='font-size:16px; margin-top:24px; margin-bottom:12px;'>composition & virality</h3>", unsafe_allow_html=True)
 
         col_lay, col_pos = st.columns(2)
         with col_lay:
-            layout_choice = st.selectbox(
-                "layout geometry:",
-                [
-                    "blurred dynamic backdrop (centered 16:9)",
-                    "split stacked (facecam top, gameplay bottom)",
-                    "split stacked (gameplay top, facecam bottom)"
-                ],
-                index=0
-            )
+            layout_labels = [
+                "blurred dynamic backdrop (centered 16:9)",
+                "split stacked (facecam top, gameplay bottom)",
+                "split stacked (gameplay top, facecam bottom)",
+            ]
             layout_map = {
-                "blurred dynamic backdrop (centered 16:9)": "blurred",
-                "split stacked (facecam top, gameplay bottom)": "stacked_cam_top",
-                "split stacked (gameplay top, facecam bottom)": "stacked_cam_bot"
+                layout_labels[0]: "blurred",
+                layout_labels[1]: "stacked_cam_top",
+                layout_labels[2]: "stacked_cam_bot",
             }
+            rev_layout = {v: k for k, v in layout_map.items()}
+            default_layout_idx = layout_labels.index(rev_layout.get(settings.layout_mode, layout_labels[0]))
+            layout_choice = st.selectbox("layout geometry:", layout_labels, index=default_layout_idx)
 
         with col_pos:
+            corners = ["bottom-right", "bottom-left", "top-right", "top-left"]
             corner_choice = st.selectbox(
                 "streamer camera inset corner:",
-                ["bottom-right", "bottom-left", "top-right", "top-left"],
-                index=0
+                corners,
+                index=corners.index(settings.facecam_corner) if settings.facecam_corner in corners else 0,
             )
 
         col_sub, col_zoom = st.columns(2)
         with col_sub:
+            sub_keys = list(core_config.SUBTITLE_STYLES.keys())
             sub_theme = st.selectbox(
                 "subtitles palette:",
-                list(config.SUBTITLE_STYLES.keys()),
-                index=0
+                sub_keys,
+                index=sub_keys.index(settings.active_subtitle_style) if settings.active_subtitle_style in sub_keys else 0,
             )
         with col_zoom:
-            enable_zoom = st.checkbox("climax punch-in zoom (1.14x)", value=True)
+            enable_zoom = st.checkbox("climax punch-in zoom (1.14x)", value=settings.zoom_enabled)
 
         col_hook, col_up = st.columns(2)
         with col_hook:
-            custom_hook = st.text_input(
-                "hook headline text (first 3.5s):",
-                placeholder="auto sentiment if blank"
-            )
+            custom_hook = st.text_input("hook headline text (first 3.5s):", placeholder="auto sentiment if blank")
         with col_up:
-            auto_upload_clip = st.checkbox("auto-queue private upload after render (opt-in)", value=False)
+            auto_upload_clip = st.checkbox(
+                f"auto-queue {settings.privacy_status} upload after render",
+                value=settings.auto_upload_immediately,
+            )
 
     with col_config:
-        st.markdown("<h3 style='font-size:16px; margin-bottom:12px;'>render configuration</h3>", unsafe_allow_html=True)
-        st.markdown(f"""
+        st.markdown("<h3 style='font-size:16px; margin-bottom:12px;'>job configuration</h3>", unsafe_allow_html=True)
+        st.markdown(
+            f"""
         <div class="workbench-panel" style="font-size:13px; color:var(--color-ink-secondary); line-height:1.75;">
-            <div>canvas: <b style="color:var(--color-ink);">1080 × 1920</b> (9:16 vertical)</div>
-            <div>framerate: <b style="color:var(--color-ink);">30 fps cfr</b> (sample-accurate a/v sync)</div>
-            <div>captions: <b style="color:var(--color-ink);">{sub_theme.lower()}</b> (arial black, 40px locked)</div>
-            <div>hook headline: <b style="color:var(--color-ink);">{custom_hook.strip() if custom_hook.strip() else 'adaptive whisper sentiment'}</b></div>
-            <div>retention zoom: <b style="color:var(--color-ink);">{'active (seconds 4.5 to 8.5)' if enable_zoom else 'off'}</b></div>
-            <div>destination: <b style="color:var(--color-ink);">{'instant youtube upload' if auto_upload_clip else 'save to library only'}</b></div>
+            <div>canvas: <b style="color:var(--color-ink);">1080 × 1920</b> (9:16 vertical, aspect-safe)</div>
+            <div>framerate: <b style="color:var(--color-ink);">30 fps cfr</b> (aresample sync lock)</div>
+            <div>captions: <b style="color:var(--color-ink);">{sub_theme.lower()}</b> (ass word highlight, 40px)</div>
+            <div>hook banner: <b style="color:var(--color-ink);">{custom_hook.strip() if custom_hook.strip() else 'adaptive transcript hook'}</b></div>
+            <div>retention zoom: <b style="color:var(--color-ink);">{'active (4.5s to 8.5s)' if enable_zoom else 'off'}</b></div>
+            <div>upload privacy: <b style="color:var(--color-ink);">{settings.privacy_status}</b></div>
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
-        start_btn = st.button("process & publish", type="primary", use_container_width=True)
+        enqueue_btn = st.button("queue render job", type="primary", use_container_width=True)
 
-    if start_btn:
-        if input_type == "stream url" and not video_url.strip():
-            st.error("provide a valid youtube or twitch stream url")
-        elif input_type == "local upload" and not uploaded_file:
-            st.error("select a video file to upload")
-        elif input_type == "existing clip" and not selected_raw_clip:
-            st.error("select an existing clip to format")
-        else:
-            with st.status("rendering vertical short...", expanded=True) as status:
-                target_video_path = None
+    if enqueue_btn:
+        params = {
+            "layout": layout_map[layout_choice],
+            "corner": corner_choice,
+            "subtitle_style": sub_theme,
+            "hook_text": custom_hook.strip() or None,
+            "zoom_enabled": bool(enable_zoom),
+            "auto_upload": bool(auto_upload_clip),
+            "start_sec": start_sec,
+            "duration_min": duration_min,
+        }
 
-                if input_type == "stream url":
-                    st.write(f"downloading source stream from: {video_url}...")
-                    try:
-                        import yt_dlp
-                        out_tmpl = str(config.BASE_DIR / "clips" / "input_stream_%(id)s.%(ext)s")
-                        ydl_opts = {
-                            "format": "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
-                            "outtmpl": out_tmpl,
-                            "quiet": True,
-                            "noplaylist": True,
-                            "postprocessors": [{"key": "FFmpegVideoConvertor", "preferedformat": "mp4"}],
-                        }
-                        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                            info = ydl.extract_info(video_url, download=True)
-                            target_video_path = ydl.prepare_filename(info)
-                            if not target_video_path.endswith(".mp4"):
-                                target_video_path = Path(target_video_path).with_suffix(".mp4").as_posix()
-                        st.write(f"stream saved: {target_video_path}")
-                    except Exception as e:
-                        st.error(f"stream fetch failed: {e}")
-                elif input_type == "local upload":
-                    target_video_path = str(config.BASE_DIR / "clips" / uploaded_file.name)
-                    with open(target_video_path, "wb") as f:
-                        f.write(uploaded_file.getbuffer())
-                    st.write(f"upload saved: {target_video_path}")
+        if input_type == "stream url":
+            url_clean = video_url.strip()
+            if not url_clean or not url_clean.startswith(("http://", "https://")):
+                st.error("provide a valid http/https stream or vod url")
+            elif settings.source_policy == "local_upload":
+                st.error("stream url blocked by active source_policy='local_upload'")
+            else:
+                jid = core_db.create_job(source=url_clean, source_type="url", params=params)
+                st.success(f"queued url job #{jid} for background worker (slicing {duration_min}m from {start_sec}s)")
+        elif input_type == "local upload":
+            if not uploaded_file:
+                st.error("select a video file to upload")
+            else:
+                size_bytes = getattr(uploaded_file, "size", 0) or len(uploaded_file.getbuffer())
+                if size_bytes > settings.max_upload_size_mb * 1024 * 1024:
+                    st.error(f"file exceeds {settings.max_upload_size_mb} mb upload limit")
                 else:
-                    target_video_path = selected_raw_clip
-                    st.write(f"loaded local clip: {target_video_path}")
-
-                if target_video_path and os.path.exists(target_video_path):
-                    selected_layout = layout_map[layout_choice]
                     try:
-                        vid_dur = clipper.get_video_duration(target_video_path)
-                        if vid_dur <= 75.0:
-                            st.write(f"clip duration {vid_dur:.1f}s — formatting directly with whisper subtitles and layout...")
-                            res = formatter.format_as_short(
-                                target_video_path,
-                                layout_override=selected_layout,
-                                corner_override=corner_choice,
-                                subtitle_style_override=sub_theme,
-                                hook_override=custom_hook.strip() if custom_hook.strip() else None,
-                                zoom_enabled=enable_zoom,
-                                auto_upload=auto_upload_clip
-                            )
-                            extracted = [res] if res else []
-                        else:
-                            st.write("analyzing raw pcm waveform energy to detect peak reaction moments...")
-                            extracted = clipper.process_video(
-                                target_video_path,
-                                layout_override=selected_layout,
-                                corner_override=corner_choice,
-                                subtitle_style_override=sub_theme,
-                                hook_override=custom_hook.strip() if custom_hook.strip() else None,
-                                auto_upload=auto_upload_clip,
-                                prune_source_after=False
-                            )
-
-                        status.update(label=f"render complete: {len(extracted)} short(s) generated", state="complete")
-                        st.success(f"generated {len(extracted)} short(s). view in 'shorts library'")
-                    except Exception as e:
-                        st.error(f"render pipeline encountered an error: {e}")
-                        status.update(label="render failed", state="error")
+                        dest = safe_join(get_clips_dir(), uploaded_file.name, {".mp4", ".mov", ".mkv"})
+                        dest.write_bytes(uploaded_file.getbuffer())
+                        jid = core_db.create_job(source=str(dest), source_type="local_file", params=params)
+                        st.success(f"saved {dest.name} and queued job #{jid} for background worker")
+                    except ValueError as exc:
+                        st.error(f"invalid upload file: {exc}")
+        else:
+            if not selected_raw_clip or not Path(selected_raw_clip).exists():
+                st.error("select an existing clip to format")
+            else:
+                jid = core_db.create_job(source=selected_raw_clip, source_type="existing_clip", params=params)
+                st.success(f"queued existing clip job #{jid} for background worker")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# TAB 2: STREAM MONITOR (BACKGROUND SCANNER)
+# TAB 2: WORKER QUEUE & LIVE LOG TAIL
+# ═══════════════════════════════════════════════════════════════════════════════
+with tab_jobs:
+    c_j1, c_j2 = st.columns([3, 1])
+    with c_j1:
+        st.markdown("<h3 style='font-size:18px;'>background worker queue</h3>", unsafe_allow_html=True)
+        st.caption("jobs run asynchronously in worker.py so the ui never freezes and crashes auto-resume")
+    with c_j2:
+        if st.button("refresh queue status", use_container_width=True):
+            st.rerun()
+
+    if not jobs_recent:
+        st.info("no jobs in database yet. queue one from the studio tab.")
+    else:
+        for job in jobs_recent[:12]:
+            jid = job["id"]
+            status_val = job["status"]
+            stage_val = job.get("stage") or "queued"
+            progress_val = STAGE_PROGRESS.get(stage_val, 0.1)
+            if status_val == "completed":
+                progress_val = 1.0
+            with st.container():
+                st.markdown('<div class="video-card">', unsafe_allow_html=True)
+                jc1, jc2, jc3 = st.columns([3, 1, 1])
+                with jc1:
+                    st.markdown(f"**job #{jid}** · `{job['source_type']}` · `{status_val}` ({stage_val})")
+                    st.caption(f"source: {job['source']} · attempts: {job['attempts']}/{job['max_attempts']} · created: {job['created']}")
+                    st.progress(progress_val)
+                    if job.get("error"):
+                        st.caption(f"last error: {job['error']}")
+                with jc2:
+                    if status_val in {"pending", "running", "retry_wait"} and st.button("cancel", key=f"cancel_{jid}"):
+                        core_db.update_job_status(jid, "cancelled", stage="cancelled", error="Cancelled from UI")
+                        st.rerun()
+                with jc3:
+                    if status_val in {"failed", "cancelled"} and st.button("retry", key=f"retry_{jid}"):
+                        core_db.update_job_status(jid, "pending", stage="queued", attempts=0, error="")
+                        st.rerun()
+                st.markdown("</div>", unsafe_allow_html=True)
+
+    st.divider()
+    st.subheader("live worker log tail (last 40 lines)")
+    log_path = get_log_file()
+    if log_path.exists():
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        st.code("\n".join(lines[-40:]), language="log")
+    else:
+        st.caption("log file will appear when the worker or ui logs events.")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# TAB 3: STREAM MONITOR (POLICY-GUARDED DISCOVERY)
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_monitor:
-    st.markdown("<h3 style='font-size:18px; margin-bottom:4px;'>autonomous creator stream monitor</h3>", unsafe_allow_html=True)
-    st.caption("queries top-viewed english gaming streams, extracts peak loudness spikes, renders 9:16 vertical shorts, and publishes directly")
+    st.markdown("<h3 style='font-size:18px; margin-bottom:4px;'>policy-guarded stream monitor</h3>", unsafe_allow_html=True)
+    st.caption("persists monitored feeds/keywords and queues an async discovery job under active source_policy")
 
     col_m1, col_m2 = st.columns([2, 1])
 
     with col_m1:
-        st.subheader("monitored channel feeds")
         channels_text = st.text_area(
-            "channel urls (one per line):",
-            value="\n".join(config.STREAM_SOURCES),
-            height=130
+            "channel urls (one per line — own channels or licensed creator URLs):",
+            value="\n".join(settings.stream_sources),
+            height=130,
         )
-
-        st.subheader("search criteria")
         keywords_text = st.text_area(
-            "creator search keywords:",
-            value="\n".join(config.SEARCH_KEYWORDS),
-            height=110
+            "search keywords (only used when source_policy='licensed' with permission & attribution):",
+            value="\n".join(settings.search_keywords),
+            height=110,
         )
 
     with col_m2:
         st.subheader("actions")
-        st.write("run an immediate discovery scan:")
-        
-        if st.button("scan streams now", type="primary", use_container_width=True):
-            with st.status("searching youtube api for active streams...", expanded=True) as scan_status:
-                try:
-                    candidates = monitor.find_top_gta6_videos()
-                    if candidates:
-                        top_candidate = candidates[0]
-                        st.write(f"selected top stream: {top_candidate['title']} ({top_candidate['view_count']:,} views)")
-                        scan_status.update(label="downloading segment and clipping...", state="running")
-                        
-                        monitor.monitor_and_download(once=True)
-                        scan_status.update(label="scan & clipping complete", state="complete")
-                        st.success("stream processed and uploaded")
-                        st.rerun()
-                    else:
-                        st.info("no new unprocessed streams found in this cycle")
-                        scan_status.update(label="scan complete (no new material)", state="complete")
-                except Exception as e:
-                    st.error(f"scan failed: {e}")
-                    scan_status.update(label="scan failed", state="error")
+        if st.button("save feeds & scan now", type="primary", use_container_width=True):
+            parsed_channels = [l.strip() for l in channels_text.splitlines() if l.strip()]
+            parsed_keywords = [l.strip() for l in keywords_text.splitlines() if l.strip()]
+            updated = core_config.save_settings(
+                {
+                    "stream_sources": parsed_channels,
+                    "search_keywords": parsed_keywords,
+                    "own_channel_urls": parsed_channels if settings.source_policy == "own" else settings.own_channel_urls,
+                }
+            )
+            import monitor
+
+            allowed, reason = monitor.check_source_policy_allowed(
+                source_policy=updated.source_policy,
+                licensed_ok=updated.license_permission_granted,
+                attribution=updated.license_attribution,
+                own_channels=updated.own_channel_urls,
+            )
+            if not allowed:
+                st.error(f"blocked by compliance guard: {reason}")
+            else:
+                jid = core_db.create_job(
+                    source="stream_monitor_scan",
+                    source_type="discover",
+                    params={
+                        "channels": parsed_channels,
+                        "keywords": parsed_keywords,
+                        "auto_upload": updated.auto_upload_immediately,
+                    },
+                )
+                st.success(f"saved feeds and queued discovery job #{jid} in background worker")
 
         st.divider()
-        proc_file = Path(config.BASE_DIR / "processed_streams.txt")
-        if proc_file.exists():
-            with open(proc_file, "r", encoding="utf-8") as f:
-                lines = [l.strip() for l in f if l.strip()]
-            st.caption(f"processed stream inventory: **{len(lines)}** entries logged")
+        st.caption(f"processed stream ids logged: **{core_db.count_processed_sources()}**")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# TAB 3: SHORTS LIBRARY & ONE-CLICK PUBLISHER
+# TAB 4: SHORTS LIBRARY & MANUAL APPROVE/PUBLISH
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_library:
     st.markdown("<h3 style='font-size:18px; margin-bottom:4px;'>rendered shorts inventory</h3>", unsafe_allow_html=True)
-    st.caption("preview finished 9:16 vertical shorts, verify subtitle alignment, and publish or re-upload")
+    st.caption("preview finished 9:16 shorts and explicitly approve & queue uploads")
 
-    shorts_dir = Path(config.SHORTS_DIR)
+    shorts_dir = get_shorts_dir()
     shorts_files = sorted(list(shorts_dir.glob("*_SHORT.mp4")), key=os.path.getmtime, reverse=True)
-    uploaded_db = load_uploaded_db()
+    uploaded_map = core_db.get_uploaded_map()
 
     if not shorts_files:
-        st.info("no rendered shorts found in library yet. use 'studio' or 'stream monitor' to create some")
+        st.info("no rendered shorts in data/shorts yet. queue a job in studio.")
     else:
         st.caption(f"inventory count: **{len(shorts_files)}** formatted shorts")
-
         for vid in shorts_files:
             base_stem = vid.stem
-            is_up = base_stem in uploaded_db
-            vid_id, up_title, up_time = uploaded_db.get(base_stem, (None, None, None))
-            size_mb = os.path.getsize(vid) / (1024 * 1024)
+            up_row = uploaded_map.get(base_stem)
+            vid_id = up_row.get("youtube_id") if up_row else None
+            up_title = up_row.get("title") if up_row else None
+            up_time = up_row.get("uploaded_at") if up_row else None
+            size_mb = vid.stat().st_size / (1024 * 1024)
 
             with st.container():
                 st.markdown('<div class="video-card">', unsafe_allow_html=True)
                 c_vid, c_meta = st.columns([1, 2])
-
                 with c_vid:
                     st.video(str(vid))
                     st.caption(f"{vid.name} · {size_mb:.1f} mb · 1080x1920")
 
                 with c_meta:
-                    if is_up and vid_id:
-                        st.markdown(f'<span class="pill pill-active">published on youtube</span>', unsafe_allow_html=True)
+                    if vid_id:
+                        st.markdown(f'<span class="pill pill-active">published ({up_row.get("privacy", "private")})</span>', unsafe_allow_html=True)
                         st.markdown(f"url: [https://youtube.com/shorts/{vid_id}](https://youtube.com/shorts/{vid_id})")
                         st.caption(f"uploaded: {up_time}")
                     else:
-                        st.markdown(f'<span class="pill pill-pending">ready to publish</span>', unsafe_allow_html=True)
+                        st.markdown('<span class="pill pill-pending">awaiting manual approval</span>', unsafe_allow_html=True)
 
                     clip_title = st.text_input(
                         "title:",
-                        value=up_title if up_title else f"insane moment #{base_stem[-2:]} #shorts",
-                        key=f"title_{base_stem}"
+                        value=up_title if up_title else settings.title_template.replace("{number}", base_stem[-8:]),
+                        key=f"title_{base_stem}",
                     )
-                    
+                    privacy_choice = st.selectbox(
+                        "upload privacy:",
+                        ["private", "unlisted", "public"],
+                        index=["private", "unlisted", "public"].index(settings.privacy_status),
+                        key=f"priv_{base_stem}",
+                    )
+                    confirm_reup = False
+                    if vid_id:
+                        confirm_reup = st.checkbox("confirm explicit re-upload of already published short", key=f"reup_{base_stem}")
+
                     c_b1, c_b2 = st.columns(2)
                     with c_b1:
-                        if st.button("approve & publish (private)", key=f"up_{base_stem}", type="primary" if not is_up else "secondary"):
-                            with st.spinner("uploading to youtube data api (private)..."):
-                                res_id = uploader.upload_short(
-                                    str(vid),
-                                    title_override=clip_title,
-                                    force_reupload=False
-                                )
-                                if res_id:
-                                    st.success(f"published: https://youtube.com/shorts/{res_id}")
-                                    st.rerun()
-                                else:
-                                    st.error("upload failed or daily quota reached. check clipbot.log")
+                        disabled_pub = bool(vid_id and not confirm_reup)
+                        if st.button(
+                            f"approve & queue ({privacy_choice})",
+                            key=f"up_{base_stem}",
+                            type="primary" if not vid_id else "secondary",
+                            disabled=disabled_pub,
+                        ):
+                            clip_id = core_db.record_clip(str(vid))
+                            core_db.queue_upload(clip_id, title=clip_title.strip(), privacy=privacy_choice)
+                            st.success("queued for background upload worker")
+                            st.rerun()
 
                     with c_b2:
                         if st.button("delete short", key=f"del_{base_stem}"):
-                            try:
-                                vid.unlink()
-                                st.warning(f"deleted {vid.name}")
-                                st.rerun()
-                            except Exception as e:
-                                st.error(f"deletion failed: {e}")
+                            vid.unlink(missing_ok=True)
+                            st.warning(f"deleted {vid.name}")
+                            st.rerun()
 
-                st.markdown('</div>', unsafe_allow_html=True)
+                st.markdown("</div>", unsafe_allow_html=True)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# TAB 4: MONETIZATION & PRESETS
+# TAB 5: MONETIZATION, PRESETS & HOT-RELOAD SETTINGS
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_monetize:
-    st.markdown("<h3 style='font-size:18px; margin-bottom:4px;'>monetization engine & niche profiles</h3>", unsafe_allow_html=True)
-    st.caption("configure affiliate and community links injected into video descriptions and switch niche presets")
+    st.markdown("<h3 style='font-size:18px; margin-bottom:4px;'>monetization engine, compliance & templates</h3>", unsafe_allow_html=True)
+    st.caption("all settings save to data/settings.json + sqlite and take effect on the very next render with zero restart")
 
     col_n1, col_n2 = st.columns(2)
 
     with col_n1:
-        st.subheader("active niche profile")
+        st.subheader("active niche & source policy")
+        niche_keys = list(core_config.NICHE_PRESETS.keys())
         chosen_preset = st.selectbox(
             "select niche:",
-            list(config.NICHE_PRESETS.keys()),
-            index=list(config.NICHE_PRESETS.keys()).index(config.CURRENT_NICHE) if config.CURRENT_NICHE in config.NICHE_PRESETS else 0
+            niche_keys,
+            index=niche_keys.index(settings.current_niche) if settings.current_niche in niche_keys else 0,
         )
-        p_info = config.NICHE_PRESETS[chosen_preset]
-        st.caption(f"preset name: **{p_info['name']}**")
-        st.caption(f"default layout: **{p_info['default_layout']}**")
+        p_info = core_config.NICHE_PRESETS[chosen_preset]
 
-        st.subheader("branding, source policy & links")
         source_policy_val = st.selectbox(
             "source policy:",
             ["own", "licensed", "local_upload"],
-            index=["own", "licensed", "local_upload"].index(config.SOURCE_POLICY)
-            if config.SOURCE_POLICY in ["own", "licensed", "local_upload"] else 0,
+            index=["own", "licensed", "local_upload"].index(settings.source_policy),
+        )
+        own_channels_raw = st.text_area(
+            "own channel urls (used when source_policy='own'):",
+            value="\n".join(settings.own_channel_urls),
+            height=75,
+            disabled=(source_policy_val != "own"),
         )
         license_ok_val = st.checkbox(
-            "i hold explicit written permission/license for these third-party streams",
-            value=bool(getattr(config, "LICENSE_PERMISSION_GRANTED", False)),
+            "i hold explicit written permission/license for third-party streams",
+            value=settings.license_permission_granted,
             disabled=(source_policy_val != "licensed"),
         )
         license_attr_val = st.text_input(
             "attribution / credit text (required for 'licensed'):",
-            value=getattr(config, "LICENSE_ATTRIBUTION", ""),
+            value=settings.license_attribution,
             disabled=(source_policy_val != "licensed"),
         )
-        affiliate_url = st.text_input("whop community / affiliate link:", value=config.AFFILIATE_LINK)
-        watermark = st.text_input("watermark handle:", value=config.WATERMARK_TEXT)
-        channel_name = st.text_input("channel name:", value=config.CHANNEL_NAME)
+
+        st.subheader("branding, privacy & links")
+        privacy_default = st.selectbox(
+            "default upload privacy:",
+            ["private", "unlisted", "public"],
+            index=["private", "unlisted", "public"].index(settings.privacy_status),
+        )
+        auto_up_optin = st.checkbox(
+            "auto-queue uploads after rendering (opt-in)",
+            value=settings.auto_upload_immediately,
+        )
+        affiliate_url = st.text_input("whop community / affiliate link:", value=settings.affiliate_link)
+        watermark = st.text_input("watermark handle:", value=settings.watermark_text)
+        channel_name = st.text_input("channel name:", value=settings.channel_name)
 
     with col_n2:
-        st.subheader("metadata templates")
-        t_temp = st.text_input("title template:", value=p_info['title_template'])
-        d_temp = st.text_area("description template:", value=p_info['desc_template'], height=180)
-        t_tags = st.text_input("default tags:", value=", ".join(p_info['tags']))
+        st.subheader("metadata & retention settings")
+        use_preset_defaults = chosen_preset != settings.current_niche
+        t_temp = st.text_input(
+            "title template:",
+            value=p_info["title_template"] if use_preset_defaults else settings.title_template,
+        )
+        d_temp = st.text_area(
+            "description template:",
+            value=p_info["desc_template"] if use_preset_defaults else settings.description_template,
+            height=170,
+        )
+        t_tags = st.text_input(
+            "default tags (comma-separated):",
+            value=", ".join(p_info["tags"] if use_preset_defaults else settings.default_tags),
+        )
+        retain_sources = st.checkbox(
+            "retain downloaded raw source videos after clipping",
+            value=settings.retain_source_files,
+        )
+        whisper_size = st.selectbox(
+            "faster-whisper model size:",
+            ["tiny", "base", "small"],
+            index=["tiny", "base", "small"].index(settings.whisper_model_size)
+            if settings.whisper_model_size in ["tiny", "base", "small"]
+            else 1,
+        )
 
-    if st.button("save settings", type="primary"):
-        new_settings = {
-            "CURRENT_NICHE": chosen_preset,
-            "AFFILIATE_LINK": affiliate_url.strip(),
-            "WATERMARK_TEXT": watermark.strip(),
-            "CHANNEL_NAME": channel_name.strip(),
-            "SOURCE_POLICY": source_policy_val,
-            "LICENSE_PERMISSION_GRANTED": bool(license_ok_val),
-            "LICENSE_ATTRIBUTION": license_attr_val.strip(),
-        }
-        try:
-            with open(config.SETTINGS_OVERRIDE_FILE, "w", encoding="utf-8") as f:
-                json.dump(new_settings, f, indent=2)
-            st.success(f"settings saved. active niche updated to '{chosen_preset}'")
-            time.sleep(0.4)
-            st.rerun()
-        except Exception as e:
-            st.error(f"failed to save settings: {e}")
+    if st.button("save settings (applies immediately)", type="primary"):
+        tags_list = [t.strip() for t in t_tags.split(",") if t.strip()]
+        own_list = [u.strip() for u in own_channels_raw.splitlines() if u.strip()]
+        core_config.save_settings(
+            {
+                "current_niche": chosen_preset,
+                "affiliate_link": affiliate_url.strip(),
+                "watermark_text": watermark.strip(),
+                "channel_name": channel_name.strip(),
+                "title_template": t_temp.strip(),
+                "description_template": d_temp,
+                "default_tags": tags_list,
+                "source_policy": source_policy_val,
+                "own_channel_urls": own_list,
+                "license_permission_granted": bool(license_ok_val),
+                "license_attribution": license_attr_val.strip(),
+                "privacy_status": privacy_default,
+                "auto_upload_immediately": bool(auto_up_optin),
+                "retain_source_files": bool(retain_sources),
+                "whisper_model_size": whisper_size,
+            }
+        )
+        st.success("settings saved and hot-reloaded — no restart needed")
+        time.sleep(0.3)
+        st.rerun()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# TAB 5: SYSTEM, QUOTA & STORAGE HYGIENE
+# TAB 6: SYSTEM, QUOTA LEDGER & STORAGE HYGIENE
 # ═══════════════════════════════════════════════════════════════════════════════
 with tab_settings:
     st.markdown("<h3 style='font-size:18px; margin-bottom:4px;'>system health & storage hygiene</h3>", unsafe_allow_html=True)
 
     col_q1, col_q2 = st.columns(2)
-
     with col_q1:
-        st.subheader("youtube upload quota tiers")
-        st.markdown("""
+        st.subheader("youtube upload quota ledger")
+        st.markdown(
+            f"""
         <div style="font-size:13px; color:var(--color-ink-secondary); line-height:1.7;">
-            • <b>standard tier (unverified):</b> ~10 uploads per rolling 24-hour cycle<br>
-            • <b>advanced tier (verified with video or id):</b> 50 to 100 uploads per day<br><br>
-            to increase your channel ceiling: open <b>studio.youtube.com</b> → settings → channel → feature eligibility → advanced features.
+            • <b>daily api allowance:</b> {quota['daily_quota_units']:,} units/day (resets midnight Pacific Time)<br>
+            • <b>cost per videos.insert:</b> {quota['upload_quota_cost']:,} units (~{quota['daily_quota_units'] // quota['upload_quota_cost']} uploads/day max)<br>
+            • <b>used today ({quota['date_pt']} PT):</b> {quota['units_used']:,} units ({quota['uploads_remaining']} uploads remaining)<br><br>
+            unverified Google Cloud projects restrict uploads to <b>private</b> until passing the YouTube API Services compliance audit.
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
         st.divider()
         st.subheader("oauth credentials state")
-        st.code(f"secrets: {config.YOUTUBE_CLIENT_SECRETS}\ntoken:   {config.YOUTUBE_CREDENTIALS_CACHE}", language="text")
+        st.code(f"secrets: {get_client_secrets_path()}\ntoken:   {get_youtube_token_path()}", language="text")
         if st.button("verify credentials connection"):
             try:
-                srv = uploader._get_youtube_service()
+                import uploader
+
+                uploader._get_youtube_service()
                 st.success("connected to youtube data api v3")
-            except Exception as e:
-                st.error(f"verification failed: {e}")
+            except Exception as exc:
+                st.error(f"verification failed: {exc}")
 
     with col_q2:
         st.subheader("storage consumption")
         curr_stats = storage_manager.get_storage_stats()
-
         st.caption(f"total disk usage: **{curr_stats['total_used_mb']:.1f} mb**")
         st.caption(f"formatted shorts: **{curr_stats['shorts_size_mb']:.1f} mb** ({curr_stats['shorts_count']} files)")
-        st.caption(f"raw extracted clips: **{curr_stats['clips_size_mb']:.1f} mb** ({curr_stats['clips_count']} files)")
+        st.caption(f"raw clips: **{curr_stats['clips_size_mb']:.1f} mb** ({curr_stats['clips_count']} files)")
 
-        st.write("")
         if st.button("prune raw stream segments", use_container_width=True):
             freed = storage_manager.prune_raw_streams()
             st.success(f"pruned raw streams cache ({freed} files removed)")
-            time.sleep(0.4)
+            time.sleep(0.3)
             st.rerun()
 
         if st.button("deep clean: prune temp files", use_container_width=True):
             res = storage_manager.prune_all_cache(keep_shorts=True)
-            st.info(f"prune complete: {res}")
-            time.sleep(0.4)
+            st.info(f"prune complete: {json.dumps(res)}")
+            time.sleep(0.3)
             st.rerun()
-
-    st.divider()
-    st.subheader("activity log (last 30 entries)")
-    log_file = Path(config.BASE_DIR / "clipbot.log")
-    if log_file.exists():
-        try:
-            with open(log_file, "r", encoding="utf-8") as f:
-                lines = f.readlines()
-            st.code("".join(lines[-30:]), language="log")
-        except Exception as e:
-            st.caption(f"could not read log file: {e}")
