@@ -663,8 +663,8 @@ with tab_monitor:
     with col_m2:
         st.subheader("actions")
         if st.button("save feeds & scan now", type="primary", use_container_width=True):
-            parsed_channels = [l.strip() for l in channels_text.splitlines() if l.strip()]
-            parsed_keywords = [l.strip() for l in keywords_text.splitlines() if l.strip()]
+            parsed_channels = [line.strip() for line in channels_text.splitlines() if line.strip()]
+            parsed_keywords = [line.strip() for line in keywords_text.splitlines() if line.strip()]
             updated = core_config.save_settings(
                 {
                     "stream_sources": parsed_channels,

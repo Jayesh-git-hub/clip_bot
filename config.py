@@ -69,6 +69,8 @@ def __getattr__(name: str):
         "ACTIVE_SUBTITLE_STYLE": s.active_subtitle_style,
         "STREAM_CHECK_INTERVAL_MINUTES": s.stream_check_interval_minutes,
         "MAX_UPLOADS_PER_DAY": s.max_uploads_per_day,
+        "UPLOAD_HOUR_NZ": 7,
+        "UPLOAD_TIMEZONE": "Pacific/Auckland",
     }
     if name in mapping:
         return mapping[name]
