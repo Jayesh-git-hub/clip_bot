@@ -22,6 +22,8 @@ uploaded_videos.txt
 upload_queue.json
 video_counter.txt
 frame_stacked_test.jpg
+output/
+*_ref.png
 
 # Python
 __pycache__/

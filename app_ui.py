@@ -54,39 +54,42 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# ─── HALLMARK ULTRAVIOLET (NIGHT) DESIGN SYSTEM ───────────────────────────────
+# ─── OPUS PRO DESIGN SYSTEM (Extracted via dembrandt) ──────────────────────────
 st.markdown(
     """
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600&family=Onest:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 
 <style>
     :root {
-        --color-bg: #09080e;
-        --color-surface: #12101a;
-        --color-surface-hover: #191724;
-        --color-surface-elevated: #1f1c2e;
-        --color-surface-card: #14121d;
-        --color-ink: #f1eff8;
-        --color-ink-secondary: #c2bed4;
-        --color-muted: #847e9e;
-        --color-rule: #262235;
-        --color-rule-active: #4a4166;
-        --color-accent: #7c4dff;
-        --color-accent-deep: #6536e8;
-        --color-accent-soft: rgba(124, 77, 255, 0.12);
-        --color-accent-ink: #ffffff;
-        --color-success: #10b981;
+        --color-bg: #000000;
+        --color-surface: #0f0f11;
+        --color-surface-hover: #19191c;
+        --color-surface-elevated: #222226;
+        --color-surface-card: #141416;
+        --color-ink: #ffffff;
+        --color-ink-secondary: #e2e3e7;
+        --color-muted: #9a9aa6;
+        --color-rule: rgba(255, 255, 255, 0.10);
+        --color-rule-active: rgba(255, 255, 255, 0.25);
+        --color-accent: #6723ff;
+        --color-accent-deep: #5317db;
+        --color-accent-soft: rgba(103, 35, 255, 0.14);
+        --color-cta-bg: #fafafa;
+        --color-cta-hover: #ffffff;
+        --color-cta-ink: #000000;
+        --color-success: #22c55e;
         --color-warning: #f59e0b;
-        --font-display: 'Outfit', -apple-system, sans-serif;
-        --font-body: 'Onest', -apple-system, sans-serif;
-        --font-mono: 'JetBrains Mono', monospace;
-        --radius-sm: 6px;
-        --radius-card: 14px;
-        --radius-pill: 999px;
+        --font-display: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-body: 'Geist', -apple-system, BlinkMacSystemFont, sans-serif;
+        --font-mono: 'Geist Mono', monospace;
+        --radius-sm: 8px;
+        --radius-card: 16px;
+        --radius-input: 100px;
+        --radius-pill: 1000px;
         --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-        --dur-short: 150ms;
+        --dur-short: 200ms;
     }
 
     html, body {
@@ -97,22 +100,37 @@ st.markdown(
         background-color: var(--color-bg) !important;
         color: var(--color-ink) !important;
         font-family: var(--font-body) !important;
-        letter-spacing: -0.01em;
+        font-feature-settings: "ss01", "ss03", "ss04", "ss06", "ss08";
+        -webkit-font-smoothing: antialiased;
+    }
+    section[data-testid="stSidebar"] {
+        background-color: #09090b !important;
+        border-right: 1px solid var(--color-rule) !important;
     }
     .block-container {
         padding-top: 1.5rem !important;
-        padding-bottom: 2.5rem !important;
-        max-width: 1380px !important;
+        padding-bottom: 3rem !important;
+        max-width: 1320px !important;
     }
     h1, h2, h3, h4, h5, h6 {
         font-family: var(--font-display) !important;
-        font-weight: 500 !important;
-        letter-spacing: -0.025em !important;
+        font-weight: 600 !important;
+        letter-spacing: -0.03em !important;
         color: var(--color-ink) !important;
+    }
+
+    /* Opus Pro Top Announcement & Wordmark */
+    .opus-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 0 20px 0;
+        border-bottom: 1px solid var(--color-rule);
+        margin-bottom: 24px;
     }
     .brand-wordmark {
         font-family: var(--font-display);
-        font-size: 26px;
+        font-size: 22px;
         font-weight: 600;
         letter-spacing: -0.03em;
         color: var(--color-ink);
@@ -121,54 +139,97 @@ st.markdown(
         gap: 10px;
     }
     .brand-mark {
-        width: 14px;
-        height: 14px;
-        border-radius: 3px;
-        background-color: var(--color-accent);
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: var(--color-cta-bg);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .brand-mark-inner {
+        width: 9px;
+        height: 9px;
+        border-radius: 2px;
+        background: var(--color-accent);
+    }
+    .opus-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 12px;
+        border-radius: var(--radius-pill);
+        background: var(--color-surface);
+        border: 1px solid var(--color-rule);
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--color-ink-secondary);
+    }
+    .brand-hero {
+        text-align: center;
+        padding: 8px 0 24px 0;
+    }
+    .brand-hero-title {
+        font-family: var(--font-display);
+        font-size: 44px;
+        font-weight: 600;
+        line-height: 1.04;
+        letter-spacing: -0.04em;
+        color: var(--color-ink);
+        margin: 0 auto 10px auto;
+    }
+    .brand-hero-pill {
+        display: inline-block;
+        padding: 4px 18px 7px 18px;
+        border-radius: var(--radius-pill);
+        background: linear-gradient(90deg, rgba(103, 35, 255, 0.35), rgba(255, 255, 255, 0.14));
+        border: 1px solid rgba(255, 255, 255, 0.16);
     }
     .brand-subhead {
-        font-size: 13.5px;
+        font-size: 15.5px;
         color: var(--color-muted);
-        margin-top: 2px;
-        margin-bottom: 24px;
+        margin: 0 auto;
+        max-width: 620px;
         font-weight: 400;
+        line-height: 1.5;
     }
+
+    /* Metric Tiles */
     .metric-row {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
-        gap: 14px;
-        margin-bottom: 24px;
+        gap: 12px;
+        margin-bottom: 20px;
     }
     .metric-tile {
         background-color: var(--color-surface);
         border: 1px solid var(--color-rule);
         border-radius: var(--radius-card);
         padding: 16px 20px;
-        transition: border-color var(--dur-short) var(--ease-out);
+        transition: border-color var(--dur-short) ease;
     }
     .metric-tile:hover {
         border-color: var(--color-rule-active);
     }
     .metric-title {
-        font-size: 11px;
+        font-size: 12px;
         font-weight: 500;
-        text-transform: lowercase;
         color: var(--color-muted);
-        letter-spacing: 0.02em;
     }
     .metric-value {
         font-family: var(--font-display);
         font-size: 22px;
-        font-weight: 500;
+        font-weight: 600;
+        letter-spacing: -0.02em;
         color: var(--color-ink);
-        margin-top: 6px;
+        margin-top: 4px;
     }
     .workbench-panel {
         background-color: var(--color-surface);
         border: 1px solid var(--color-rule);
         border-radius: var(--radius-card);
-        padding: 24px;
-        margin-bottom: 20px;
+        padding: 22px;
+        margin-bottom: 18px;
     }
     .pill {
         display: inline-flex;
@@ -176,31 +237,31 @@ st.markdown(
         gap: 6px;
         padding: 4px 12px;
         border-radius: var(--radius-pill);
-        font-size: 11.5px;
+        font-size: 12px;
         font-weight: 500;
-        text-transform: lowercase;
-        letter-spacing: 0;
     }
     .pill-active {
-        background-color: rgba(16, 185, 129, 0.12);
-        color: #34d399;
-        border: 1px solid rgba(16, 185, 129, 0.28);
+        background-color: rgba(34, 197, 94, 0.12);
+        color: #4ade80;
+        border: 1px solid rgba(34, 197, 94, 0.25);
     }
     .pill-pending {
-        background-color: rgba(124, 77, 255, 0.12);
-        color: #b39ddb;
-        border: 1px solid rgba(124, 77, 255, 0.28);
+        background-color: var(--color-accent-soft);
+        color: #c4b5fd;
+        border: 1px solid rgba(103, 35, 255, 0.35);
     }
     .pill-warning {
         background-color: rgba(245, 158, 11, 0.12);
         color: #fbbf24;
-        border: 1px solid rgba(245, 158, 11, 0.28);
+        border: 1px solid rgba(245, 158, 11, 0.25);
     }
+
+    /* Opus Pro Tabs */
     .stTabs [data-baseweb="tab-list"] {
-        gap: 4px;
+        gap: 6px;
         background-color: var(--color-surface) !important;
         border-radius: var(--radius-pill);
-        padding: 4px;
+        padding: 5px;
         border: 1px solid var(--color-rule);
         margin-bottom: 24px;
     }
@@ -209,71 +270,84 @@ st.markdown(
         color: var(--color-muted) !important;
         font-family: var(--font-display) !important;
         font-weight: 500 !important;
-        font-size: 13px !important;
-        text-transform: lowercase !important;
+        font-size: 13.5px !important;
         padding: 8px 18px !important;
         border: none !important;
-        transition: background-color var(--dur-short) var(--ease-out), color var(--dur-short) var(--ease-out) !important;
+        transition: background-color var(--dur-short) ease, color var(--dur-short) ease !important;
     }
     .stTabs [aria-selected="true"] {
-        background-color: var(--color-surface-hover) !important;
+        background-color: var(--color-cta-bg) !important;
+        color: var(--color-cta-ink) !important;
+        font-weight: 600 !important;
+    }
+
+    /* Opus Pro Crisp White Primary Pill & Transparent Hairline Secondary Pill */
+    .stButton > button[kind="primary"] {
+        background-color: var(--color-cta-bg) !important;
+        color: var(--color-cta-ink) !important;
+        border: 1px solid var(--color-cta-bg) !important;
+        border-radius: var(--radius-pill) !important;
+        font-family: var(--font-display) !important;
+        font-weight: 600 !important;
+        font-size: 14px !important;
+        min-height: 46px !important;
+        padding: 10px 22px !important;
+        transition: background-color var(--dur-short) ease, transform var(--dur-short) ease !important;
+    }
+    .stButton > button[kind="primary"]:hover {
+        background-color: var(--color-cta-hover) !important;
+        transform: translateY(-1px) !important;
+    }
+    .stButton > button {
+        background-color: transparent !important;
         color: var(--color-ink) !important;
         border: 1px solid var(--color-rule-active) !important;
-    }
-    .stButton > button[kind="primary"] {
-        background-color: var(--color-accent) !important;
-        color: var(--color-accent-ink) !important;
-        border: 1px solid var(--color-accent-deep) !important;
         border-radius: var(--radius-pill) !important;
         font-family: var(--font-display) !important;
         font-weight: 500 !important;
         font-size: 13.5px !important;
-        text-transform: lowercase !important;
-        padding: 10px 22px !important;
-        transition: background-color var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out) !important;
-    }
-    .stButton > button[kind="primary"]:hover {
-        background-color: var(--color-accent-deep) !important;
-        transform: translateY(-1px) !important;
-    }
-    .stButton > button {
-        background-color: var(--color-surface-hover) !important;
-        color: var(--color-ink) !important;
-        border: 1px solid var(--color-rule) !important;
-        border-radius: var(--radius-pill) !important;
-        font-family: var(--font-display) !important;
-        font-weight: 500 !important;
-        font-size: 13px !important;
-        text-transform: lowercase !important;
-        transition: background-color var(--dur-short) var(--ease-out), border-color var(--dur-short) var(--ease-out) !important;
+        padding: 8px 18px !important;
+        transition: background-color var(--dur-short) ease, border-color var(--dur-short) ease !important;
     }
     .stButton > button:hover {
-        border-color: var(--color-rule-active) !important;
+        border-color: var(--color-ink) !important;
         background-color: var(--color-surface-elevated) !important;
     }
     button:focus-visible {
         outline: 2px solid var(--color-accent) !important;
         outline-offset: 2px !important;
     }
-    .stTextInput input, .stTextArea textarea, .stSelectbox select {
+
+    /* Opus Pro Pill/Rounded Inputs */
+    .stTextInput input {
         background-color: var(--color-surface-card) !important;
         border: 1px solid var(--color-rule) !important;
-        color: var(--color-ink) !important;
-        border-radius: 8px !important;
+        color: var(--color-ink-secondary) !important;
+        border-radius: var(--radius-input) !important;
+        padding-left: 18px !important;
+        min-height: 46px !important;
         font-family: var(--font-body) !important;
-        font-size: 13.5px !important;
+        font-size: 14px !important;
+    }
+    .stTextArea textarea, .stSelectbox select {
+        background-color: var(--color-surface-card) !important;
+        border: 1px solid var(--color-rule) !important;
+        color: var(--color-ink-secondary) !important;
+        border-radius: 12px !important;
+        font-family: var(--font-body) !important;
+        font-size: 14px !important;
     }
     .stTextInput input:focus-visible, .stTextArea textarea:focus-visible {
-        border-color: var(--color-accent) !important;
+        border-color: var(--color-rule-active) !important;
         outline: none !important;
     }
     .video-card {
         background-color: var(--color-surface);
         border: 1px solid var(--color-rule);
         border-radius: var(--radius-card);
-        padding: 18px;
+        padding: 20px;
         margin-bottom: 16px;
-        transition: border-color var(--dur-short) var(--ease-out);
+        transition: border-color var(--dur-short) ease;
     }
     .video-card:hover {
         border-color: var(--color-rule-active);
@@ -326,8 +400,8 @@ with st.sidebar:
     st.markdown(
         """
     <div style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
-        <div class="brand-mark"></div>
-        <div style="font-family:var(--font-display); font-size:18px; font-weight:600; color:var(--color-ink);">clipbot studio</div>
+        <div class="brand-mark"><div class="brand-mark-inner"></div></div>
+        <div style="font-family:var(--font-display); font-size:18px; font-weight:600; color:var(--color-ink);">ClipBot</div>
     </div>
     """,
         unsafe_allow_html=True,
@@ -366,12 +440,23 @@ with st.sidebar:
 # ─── HEADER & METRICS STRIP ───────────────────────────────────────────────────
 
 st.markdown(
-    """
-<div class="brand-wordmark">
-    <div class="brand-mark"></div>
-    clipbot studio
+    f"""
+<div class="opus-topbar">
+    <div class="brand-wordmark">
+        <div class="brand-mark"><div class="brand-mark-inner"></div></div>
+        ClipBot
+    </div>
+    <div class="opus-badge">local-first 9:16 engine · policy: {settings.source_policy}</div>
 </div>
-<div class="brand-subhead">local-first vertical video pipeline with background sqlite worker & youtube quota ledger</div>
+<div class="brand-hero">
+    <div class="brand-hero-title">
+        Turn any footage into<br>
+        <span class="brand-hero-pill">viral vertical shorts</span> 10x faster
+    </div>
+    <div class="brand-subhead">
+        Drop a video or slice a URL, and ClipBot detects peak reactions, burns word-highlighted ASS captions, frames 9:16 layouts, and queues private YouTube uploads.
+    </div>
+</div>
 """,
     unsafe_allow_html=True,
 )
