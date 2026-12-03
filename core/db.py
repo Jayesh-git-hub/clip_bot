@@ -201,6 +201,7 @@ def get_quota_status(
         "units_used": units_used,
         "daily_quota_units": daily_quota_units,
         "upload_cost": upload_cost,
+        "upload_quota_cost": upload_cost,
         "remaining_units": remaining_units,
         "uploads_used": uploads_used_est,
         "uploads_remaining": uploads_remaining,

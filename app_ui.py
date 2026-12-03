@@ -897,7 +897,7 @@ with tab_settings:
             f"""
         <div style="font-size:13px; color:var(--color-ink-secondary); line-height:1.7;">
             • <b>daily api allowance:</b> {quota['daily_quota_units']:,} units/day (resets midnight Pacific Time)<br>
-            • <b>cost per videos.insert:</b> {quota['upload_quota_cost']:,} units (~{quota['daily_quota_units'] // quota['upload_quota_cost']} uploads/day max)<br>
+            • <b>cost per videos.insert:</b> {quota['upload_cost']:,} units (~{quota['daily_quota_units'] // max(1, quota['upload_cost'])} uploads/day max)<br>
             • <b>used today ({quota['date_pt']} PT):</b> {quota['units_used']:,} units ({quota['uploads_remaining']} uploads remaining)<br><br>
             unverified Google Cloud projects restrict uploads to <b>private</b> until passing the YouTube API Services compliance audit.
         </div>

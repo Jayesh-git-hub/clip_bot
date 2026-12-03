@@ -2,10 +2,19 @@
 
 from pathlib import Path
 
+import pytest
+
 import config
 import monitor
+from core import config as core_config
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("CLIPBOT_DATA_DIR", str(tmp_path / "data"))
+    core_config.get_settings(force_reload=True)
 
 
 def test_default_privacy_and_opt_in_upload():
